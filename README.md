@@ -5,6 +5,7 @@ Road-trip navigation that shows the weather you will meet when you get there.
 - Start: `./start.sh` (needs Node 22+ and Tailscale). It prints the address for your phone.
 - Rehearse a drive: `http://localhost:8787/?sim=70&at=215` drives the saved trip at 70 mph from mile 215.
 - Tests: `npm test`
+- Planned: running on Cloudflare as well as a laptop, and what's next: [docs/hosting.md](docs/hosting.md)
 
 `lib/plan.js` holds the arrival-time, risk and waiting maths. `server.js` fetches data and caches map tiles in `data/`. `public/` is the phone app.
 
