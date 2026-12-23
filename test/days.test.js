@@ -15,3 +15,10 @@ test('friends see later days trimmed at both ends, with overnight stops only by 
   const plan = { days: [{ id: 'b', state: 'done', from: 'P', to: 'Q', dist: 5 }, { id: 'c', state: 'next', from: 'Q', to: 'R', dist: 6, ahead, trip: 'secret' }] }, go = hide => otherDays(plan, () => d.trip.route, hide), [b, c] = go(true);
   assert.ok(!b.road); assert.ok(c.road[0].line[0][0] < -100.03 && c.road.at(-1).line.at(-1)[0] > -104.97); assert.deepEqual([c.stops[0].name, c.stops[0].lon], ['', -102.4]); assert.equal(go(false)[1].stops[0].name, 'Quiet Lot'); assert.ok(!JSON.stringify(go(true)).includes('secret')); assert.deepEqual(otherDays(null, null, true), []);
 });
+test('the timeline friends slide along never points at a vague overnight spot', () => {
+  const d = day('c', -100), s = [{ d: 2e5, lon: -102.4, lat: 41, name: 'Quiet Lot', town: 'Y', sec: 3e4, on: true, night: true, wake: 7 }], sched = { eta: x => T0 + x / 28, arrive: T0 + 15000, rests: [{ d: 2e5, from: T0 + 7000, to: T0 + 37000 }] };
+  const ahead = roadAhead({ route: d.trip.route, pts: [{ d: 0, known: true, sev: 0, t: T0, lon: -100, lat: 41, active: [] }], sched, stops: s }), plan = { days: [{ id: 'c', state: 'next', from: 'Q', to: 'R', dist: 6, ahead }] };
+  const near = hide => otherDays(plan, () => d.trip.route, hide)[0], hit = x => x.path.filter(p => Math.abs(p.lon - d.trip.route.coords[Math.round(2e5 / 4195)][0]) < 0.02).length;
+  assert.ok(hit(near(false)) > 0); if (near(true).stops[0].night) assert.equal(hit(near(true)), 0); else assert.fail('stop is not marked as overnight');
+  const p = near(true).path; assert.ok(p[0].lon < -100.03 && p.at(-1).lon > -104.97);
+});

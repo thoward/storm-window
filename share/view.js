@@ -1,4 +1,5 @@
 import * as maplibregl from '/maplibre-gl.mjs';
+import { at, scale, tripDays } from '/times.js?7';
 maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 const $ = id => document.getElementById(id), base = location.pathname.replace(/\/$/, ''), now = () => Date.now() / 1000;
 const span = s => s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`, mi = m => `${Math.round(m / 1609.344).toLocaleString()} mi`;
@@ -8,13 +9,13 @@ const map = new maplibregl.Map({ container: 'map', style: `https://tiles.openfre
 const COLOR = ['#2f80ed', '#e0b400', '#f08a24', '#e5484d', '#b5179e'], GRAY = '#8b97a3', ICON = { fuel: '⛽', truck: '⛽', gas: '⛽', food: '🍔', meal: '🍔', sleep: '😴', rest: '🅿️', sight: '🔭' };
 let ready = false, line = null, tag = '', routeAt = 0, last = 0, here = null, follow = true, mark = null, first = true;
 map.on('load', () => { map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }); map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.9 } }); ready = true; radar(); draw(); });
-map.on('dragstart', () => { follow = false; });
-$('center').onclick = () => { follow = true; go(true); };
-function go(near) { if (here && follow) map.easeTo({ center: [here.lon, here.lat], zoom: near || first ? (here.area ? 8.5 : 10) : map.getZoom(), duration: first ? 0 : 900 }); if (here) first = false; }
+map.on('dragstart', () => { follow = framed = false; }); map.on('resize', () => { if (framed) setTimeout(() => framed && show1(), 60); });
+$('center').onclick = () => { live(); follow = true; go(true); };
+function go(near) { if (here && follow && when === null) map.easeTo({ center: [here.lon, here.lat], zoom: near || first ? (here.area ? 8.5 : 10) : map.getZoom(), duration: first ? 0 : 900 }); if (here) first = false; }
 function draw() {
   if (!line) return; const f = (l, color) => ({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: l } });
   if (ready) map.getSource('route').setData({ type: 'FeatureCollection', features: [line.trail?.length > 1 && f(line.trail, GRAY), line.line?.length > 1 && f(line.line, GRAY), ...[...(line.days ?? []).flatMap(d => d.road ?? []), ...(line.road ?? [])].map(s => f(s.line, s.sev === null ? '#7aa7e0' : COLOR[s.sev]))].filter(Boolean) });
-  tags(); trip();
+  tags(); trip(); slider();
 }
 // ---- rain and snow, from the same radar the driver sees ----
 let rain = true, rainAt = 0;
@@ -24,7 +25,6 @@ function radar() {
   map.addSource('radar', { type: 'raster', tileSize: 256, minzoom: 3, maxzoom: 8, tiles: [`${location.origin}${base}/radar/{z}/{x}/{y}?v=${Math.floor(rainAt / 300)}`], attribution: 'Radar: NWS via Iowa State' }); map.addLayer({ id: 'radar', type: 'raster', source: 'radar', paint: { 'raster-opacity': 0.55 } }, 'route');
 }
 $('radar').onclick = () => { rain = !rain; radar(); };
-$('whole').onclick = () => { const all = [...(line?.trail ?? []), ...(line?.line ?? []), ...(line?.days ?? []).flatMap(d => (d.road ?? []).flatMap(s => s.line))]; if (!all.length) return; follow = false; const xs = all.map(p => p[0]), ys = all.map(p => p[1]), wide = innerWidth >= 800; map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: wide ? 60 : { top: 150, bottom: 30, left: 40, right: 70 } }); };
 // ---- labels: stops first, then trouble, then ordinary weather, wherever there's room ----
 let marks = [];
 const deg = t => t === null ? '' : `${Math.round(t)}°`, icon = k => ICON[k] ?? '📍';
@@ -54,7 +54,9 @@ function trip() {
   };
   const weather = x => { if (x.wx?.length) { head('Weather when they get there'); for (const w of x.wx) row(w.icon, `${w.town || 'On the road'}${w.temp === null ? '' : `, ${deg(w.temp)}F`}`, [w.text, w.at && clock(w.at)].filter(Boolean).join(' · '), w); } };
   const today = () => { plan(line); if (here?.arrive && line.to) row('🏁', line.to, `about ${clock(here.arrive)}`); if (line.roads?.length) { head('What road crews report'); for (const r of line.roads) row(r.sev >= 4 ? '⛔' : '⚠️', r.text, [r.road, r.town].filter(Boolean).join(' · ')); } weather(line); };
-  if (days.length > 1) {
+  if (days.length > 1 && !whole) {
+    const d = days[pick ?? cur] ?? days[0], i = days.indexOf(d), l = (line.been ?? []).filter(b => b.from >= (d.start ?? 0) - 60 && b.from < (d.state === 'done' ? (d.end ?? 0) + 1 : Infinity)); if (d.state !== 'next') { if (l.length) head(i === cur ? 'So far today' : 'Stops'); gone(l); } if (i === cur) { head('Coming up'); today(); } if (d.state === 'next') { head('The plan'); if (d.stops?.length || d.risks?.length) plan(d); else row('🚗', 'No stops planned yet', ''); if (d.sev === null) head('No forecast yet'); weather(d); }
+  } else if (days.length > 1) {
     const cut = i => days[i]?.start ?? Infinity; let from = 0;
     days.forEach((d, i) => {
       const upto = i <= cur || d.state === 'done' ? cut(i + 1) : 0, end = d.state === 'done' && d.end ? d.end + 1 : upto, l = (line.been ?? []).filter(b => b.from >= from && b.from < Math.max(end, from)); if (d.state !== 'next') from = Math.max(end, from);
@@ -71,7 +73,7 @@ function trip() {
 }
 $('key').append('Road colors:', ...[['clear', COLOR[0]], ['minor', COLOR[1]], ['slow down', COLOR[2]], ['hazardous', COLOR[3]], ['severe', COLOR[4]], ['driven', GRAY]].flatMap(([t, c]) => { const i = document.createElement('i'); i.style.background = c; return [i, t]; }), '. Times are in your time zone.');
 const tab = t => { $('trip').hidden = !t; $('chat').hidden = t; $('tTrip').setAttribute('aria-pressed', t); $('tChat').setAttribute('aria-pressed', !t); if (!t) $('msgs').scrollTop = 1e9; };
-$('tTrip').onclick = () => { tab(true); setTimeout(() => $('whole').click(), 150); }; $('tChat').onclick = () => tab(false);
+$('tTrip').onclick = () => tab(true); $('tChat').onclick = () => tab(false);
 function car() {
   if (!here) return; const kind = here.area ? 'area' : 'car';
   if (mark?.kind !== kind) { mark?.m.remove(); const e = document.createElement('div'); e.className = kind; if (kind === 'car') e.innerHTML = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#fff"/><path d="M17 5 26 27 17 22 8 27z" fill="#0b6b53"/></svg>'; mark = { kind, m: new maplibregl.Marker({ element: e, rotationAlignment: 'map' }).setLngLat([here.lon, here.lat]).addTo(map) }; }
@@ -88,7 +90,6 @@ function text(s) {
   $('where').textContent = `${[h.moving && !old && h.mph !== null && `${Math.round(h.mph)} mph`, h.temp !== null && `${h.icon} ${Math.round(h.temp)}°F${h.wx ? `, ${h.wx.toLowerCase()}` : ''}`, h.elev && `${Math.round(h.elev / 10) * 10} ft up`].filter(Boolean).join(' · ')}${old ? ` · last heard from ${span(now() - h.t)}, probably no signal or the app is closed` : ` · updated ${span(now() - h.t)}`}`;
   $('hazard').hidden = !h.hazard || h.sev < 2; $('hazard').textContent = h.hazard;
   $('facts').innerHTML = '<b></b> <span></span>'; $('facts').firstChild.textContent = h.arrive ? `Arriving ${line?.to ? `in ${line.to} ` : ''}about ${clock(h.arrive)}` : ''; $('facts').lastChild.textContent = h.left ? `${mi(h.left)} to go · your local time` : '';
-  const ds = line?.days ?? [], di = ds.findIndex(d => d.state === 'now'), fin = ds.at(-1); $('leg').textContent = ds.length > 1 ? `${di >= 0 ? `Day ${di + 1} of ${ds.length}` : `${ds.filter(d => d.state === 'done').length} of ${ds.length} days done`}${fin?.end && di !== ds.length - 1 ? ` · ${fin.to} about ${new Date(fin.end * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}` : ''}` : '';
   $('stops').textContent = h.next.length ? `Next: ${h.next.slice(0, 3).map(n => `${k[n.kind] ?? '📍'} ${n.town}${n.at ? ` ${clock(n.at)}` : ''}`).join(' · ')}` : '';
 }
 function show(list, quiet) { for (const m of list) { if (m.id <= last) continue; last = m.id; const p = document.createElement('p'); p.textContent = m.text; if (!m.me) p.className = 'mine'; if (only(m.text)) { p.classList.add('big'); if (!quiet) fly(m.text); } if (m.tip) p.dataset.tip = m.id; p.title = clock(m.t); $('msgs').append(p); } if (list.length) $('msgs').scrollTop = 1e9; }
@@ -98,7 +99,7 @@ async function tick() {
   try {
     if (now() - routeAt > 55) { const r = await fetch(`${base}/route?have=${tag}`); if (r.ok) { const j = await r.json(); routeAt = now(); if (!j.same) { line = j; tag = j.tag; draw(); } } } if (rain && now() - rainAt > 300) radar();
     const r = await fetch(`${base}/state?after=${last}`); if (r.status === 404) { $('who').textContent = 'This link has ended'; $('where').textContent = ''; clearInterval(timer); return; }
-    const s = await r.json(); here = s.here; limit = s.limit; who = s.name; text(s); car(); go(); show(s.msgs, !started); for (const id of s.added) { const p = $('msgs').querySelector(`[data-tip="${id}"]`); if (p && !p.querySelector('small')) { const e = document.createElement('small'); e.textContent = `✅ ${s.name} added this to the trip!`; p.append(e); if (started) fly('🎉'); } } started = true; $('note').textContent = '';
+    const s = await r.json(); here = s.here; limit = s.limit; who = s.name; text(s); car(); go(); slider(); show(s.msgs, !started); for (const id of s.added) { const p = $('msgs').querySelector(`[data-tip="${id}"]`); if (p && !p.querySelector('small')) { const e = document.createElement('small'); e.textContent = `✅ ${s.name} added this to the trip!`; p.append(e); if (started) fly('🎉'); } } started = true; $('note').textContent = '';
     if (!$('emoji').childElementCount) for (const e of s.emoji) { const b = document.createElement('button'); b.type = 'button'; b.textContent = e; b.setAttribute('aria-label', `Send ${e}`); b.onclick = () => send(e); $('emoji').append(b); }
   } catch { $('note').textContent = 'Can\'t connect right now. Still trying.'; } finally { busy = false; }
 }
@@ -140,4 +141,45 @@ $('pick').onsubmit = async e => {
   sendTip();
 };
 $('sureYes').onclick = sendTip; $('sureNo').onclick = () => { $('sure').hidden = true; $('pick').hidden = false; };
+// ---- the slider: one day at a time, or the whole trip ----
+let whole = false, pick = null, when = null, track = [], ruler = null, ghost = null;
+const T = (t, o) => new Date(t * 1000).toLocaleString([], o), fit = l => { if (l.length < 2) return; const xs = l.map(p => p.lon), ys = l.map(p => p.lat), wide = innerWidth >= 800; map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: wide ? { top: 120, bottom: 50, left: 60, right: 80 } : { top: 125, bottom: 25, left: 45, right: 70 }, maxZoom: 10 }); };
+const today = () => track.find(d => d.state === 'now') ?? track.findLast(d => d.state === 'done') ?? track[0], shown = () => whole ? track : [track.find(d => d.i === pick) ?? today()].filter(Boolean);
+let framed = false; const show1 = () => { follow = false; framed = true; fit(shown().flatMap(d => d.pts)); };
+function slider() {
+  track = tripDays(line, here, now()); const list = shown(), many = track.length > 1; $('days').hidden = !many; $('time').hidden = !list.length; if (!list.length) return;
+  const d = list[0], n = track.indexOf(d); $('prev').disabled = whole || n <= 0; $('next').disabled = whole || n >= track.length - 1; $('whole').setAttribute('aria-pressed', whole);
+  $('leg').textContent = whole ? `${track[0].from.split(',')[0]} to ${track.at(-1).to.split(',')[0]}` : `Day ${d.i + 1} of ${track.length}${d.state === 'now' ? ' · today' : ` · ${T(d.t0, { weekday: 'short' })}`}`;
+  ruler = scale(list); if (when !== null && !list.some(d => when >= d.t0 && when <= d.t1)) when = null; const t = when ?? rest(list);
+  if (document.activeElement !== $('slide') || when === null) $('slide').value = Math.round(ruler.where(t) * 1000); paint(); say(t);
+}
+const rest = list => { const n = list.find(d => d.state === 'now'); return n ? Math.min(Math.max(now(), n.t0), n.t1) : whole ? list.findLast(d => d.state === 'done')?.t1 ?? list[0].t0 : list[0].t0; };
+function paint() {
+  const c = $('bar'), k = devicePixelRatio || 1, w = c.clientWidth, g = c.getContext('2d'), css = getComputedStyle(document.documentElement), dim = css.getPropertyValue('--dim'); if (!w) return; c.width = w * k; c.height = 62 * k; g.scale(k, k); g.clearRect(0, 0, w, 62); g.textAlign = 'center';
+  for (const { day, x0, x1 } of ruler.parts) {
+    const a = x0 * w, b = x1 * w, X = t => a + (t - day.t0) / (day.t1 - day.t0) * (b - a), n = day.state === 'now' ? now() : day.state === 'done' ? day.t1 : day.t0;
+    for (let x = Math.floor(a); x < b - (whole ? 2 : 0); x++) { const t = day.t0 + (x + 0.5 - a) / (b - a) * (day.t1 - day.t0), p = at(day, t); g.fillStyle = t < n ? GRAY : p?.sev == null ? '#7aa7e0' : COLOR[p.sev]; g.globalAlpha = p?.stop ? 0.35 : 1; g.fillRect(x, 20, 1, 20); } g.globalAlpha = 1;
+    g.font = '14px system-ui'; let lx = -99; for (const s of day.stops) { const x = X((s.t0 + s.t1) / 2); if (x - lx < 20 || x < 8 || x > w - 8) continue; g.fillText(s.kind === 'been' ? '✓' : icon(s.kind), x, 15); lx = x; }
+    g.fillStyle = dim; g.font = '13px system-ui'; if (whole) { if (b - a > 34) g.fillText(T(day.t0, { weekday: 'short' }), (a + b) / 2, 56); continue; }
+    const every = [1, 2, 3, 4, 6].find(h => (b - a) * h * 3600 / (day.t1 - day.t0) > 52) ?? 6, h0 = new Date(day.t0 * 1000); h0.setMinutes(0, 0, 0); for (let i = 1; i < 40; i++) { const h = new Date(+h0); h.setHours(h0.getHours() + i); const x = X(h / 1000); if (x > w - 14) break; if (x > 14 && h.getHours() % every === 0) g.fillText(h.toLocaleTimeString([], { hour: 'numeric' }).replace(/\s?([AP])M/i, (_, m) => m.toLowerCase()), x, 56); }
+  }
+}
+/** What's happening at that moment, in words and on the map. */
+function say(t) {
+  const on = when !== null, other = !whole && shown()[0]?.state !== 'now'; $('then').classList.toggle('on', on || other || whole); $('live').hidden = !on && !other; if (!(on || other || whole)) { ghost?.remove(); ghost = null; dim(); return; }
+  const day = track.find(d => t >= d.t0 && t <= d.t1) ?? shown()[0], p = at(day, t), s = p?.stop, gone = t < now();
+  if (!on) $('thenText').textContent = whole ? `Slide to see where ${who || 'they'}'ll be and when. ${track.at(-1).to} about ${T(track.at(-1).t1, { weekday: 'short', hour: 'numeric' })}.` : day.state === 'done' ? `${day.from} to ${day.to}, arrived ${T(day.t1, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.` : `Leaves ${T(day.t0, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}, reaches ${day.to} about ${T(day.t1, { hour: 'numeric', minute: '2-digit' })}.`;
+  else $('thenText').textContent = [T(t, { weekday: 'short', hour: 'numeric', minute: '2-digit' }), s ? `${gone ? 'stopped' : 'stop'} at ${s.name}${s.town && s.town !== s.name ? `, ${s.town.split(',')[0]}` : ''}` : t >= day.t1 - 60 ? `in ${day.to}` : p?.town ? `near ${p.town}` : 'on the road', !gone && p?.icon && `${p.icon} ${p.text ?? ''}${p.temp === null ? '' : ` ${deg(p.temp)}F`}`].filter(Boolean).join(' · ');
+  $('slide').setAttribute('aria-valuetext', $('thenText').textContent);
+  if (on && p) { if (!ghost) { const e = document.createElement('div'); e.className = 'ghost'; ghost = new maplibregl.Marker({ element: e }).setLngLat([p.lon, p.lat]).addTo(map); } ghost.setLngLat([p.lon, p.lat]); const q = map.project([p.lon, p.lat]), r = map.getContainer().getBoundingClientRect(); if (q.x < 30 || q.y < 110 || q.x > r.width - 60 || q.y > r.height - 20) map.easeTo({ center: [p.lon, p.lat], duration: 300 }); } else { ghost?.remove(); ghost = null; }
+  dim();
+}
+// The radar only shows this moment, so it steps back while looking at another one.
+const dim = () => { if (ready && map.getLayer('radar')) map.setPaintProperty('radar', 'raster-opacity', when !== null && Math.abs(when - now()) > 1800 ? 0 : 0.55); };
+function live() { framed = false; when = null; pick = null; whole = false; slider(); trip(); }
+const day1 = n => { const i = track.indexOf(shown()[0]) + n; if (!track[i]) return; when = null; pick = track[i].state === 'now' ? null : track[i].i; slider(); show1(); trip(); };
+$('prev').onclick = () => day1(-1); $('next').onclick = () => day1(1); $('whole').onclick = () => { whole = !whole; when = null; pick = null; slider(); show1(); trip(); };
+$('live').onclick = () => { const back = pick !== null || whole; live(); if (back) show1(); else { follow = true; go(true); } };
+$('slide').oninput = e => { if (!ruler) return; follow = framed = false; when = ruler.when(e.target.value / 1000).t; say(when); };
+new ResizeObserver(() => ruler && paint()).observe($('bar'));
 const timer = setInterval(tick, 10e3); document.addEventListener('visibilitychange', tick); tick();
