@@ -3,6 +3,7 @@
 import http from 'node:http';
 import { readFile, writeFile, mkdir, rename, stat, chmod } from 'node:fs/promises';
 import { gzip as gz } from 'node:zlib';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIO
 import { bearing, haversine, pointAt, project } from './lib/plan.js';
 import { parseReport } from './lib/wydot.js';
 import { MODELS, VARS, joinLegs, offAt, outlook, tidyRecent, outlookPoints, splitModels, template } from './lib/outlook.js';
+import { cleanFill, parseOdo, parsePump } from './lib/fuel.js';
 import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
@@ -681,7 +683,7 @@ async function apiLimits(b) {
 // ---- http ----
 const TRIP = path.join(DATA, 'trip.json');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
+const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/lib/fuel.js': 'lib/fuel.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
 // ---- saved trips, and which day to go ----
 const SAVED = path.join(DATA, 'saved.json'), saved = { trips: [], recent: [], ...JSON.parse(await readFile(SAVED, 'utf8').catch(() => '{}')) };
 const savedList = () => { saved.recent = tidyRecent(saved.recent, saved.trips, null, now()); const brief = ({ id, name, at, trip }) => ({ id, name, at, from: trip.from?.name, to: trip.to.name, dist: trip.route.dist, dur: trip.route.dur, stops: trip.stops.filter(s => s.on).length }); return { trips: saved.trips.map(brief), recent: saved.recent.map(brief) }; };
@@ -717,6 +719,24 @@ async function apiOutlook(b) {
   const have = pts.map(p => ({ ...p, wx: longWx.get(wxKey(p)), town: townNear(p.lon, p.lat) })); if (have.some(p => !p.wx)) throw new HttpError(502, error ?? 'No long-range forecast right now');
   return { now: now(), at: Math.min(...have.map(p => p.wx.at)), error, off: have[0].wx.off, arriveOff: have.at(-1).wx.off, slots: outlook(trip.route, have, { from: now(), pace: num(b.pace ?? 1, 0.5, 2, 'pace'), stops: trip.stops.filter(s => s.on).map(s => ({ d: s.d, sec: s.sec, ...(s.wake != null && { wake: { h: s.wake, off: offAt(have, s.d) } }) })) }) };
 }
+// ---- fuel log. Photos are read by this Mac's own text recognition: nothing leaves the laptop. ----
+const FUEL = path.join(DATA, 'fuel.json'), PHOTOS = path.join(DATA, 'fuel'), fuel = { trip: '', list: [], ...JSON.parse(await readFile(FUEL, 'utf8').catch(() => '{}')) };
+const run = promisify(execFile), OCR = path.join(DATA, 'ocr'), OCRSRC = path.join(ROOT, 'tools/ocr.swift'); let ocrReady = null;
+const getOcr = () => ocrReady ??= (async () => { const [a, b] = await Promise.all([stat(OCR), stat(OCRSRC)].map(p => p.catch(() => null))); if (!a || a.mtimeMs < b.mtimeMs) await run('swiftc', ['-O', OCRSRC, '-o', OCR], { timeout: 120e3 }); })().catch(e => { ocrReady = null; throw e; });
+async function apiFuel(b) {
+  if (b.do === 'save') { const e = cleanFill(b.entry ?? {}); if (!e) throw new HttpError(400, 'Add the gallons or the odometer'); e.trip ||= fuel.trip; const i = fuel.list.findIndex(x => x.id === e.id); if (i >= 0) fuel.list[i] = e; else fuel.list.push(e); }
+  else if (b.do === 'drop') fuel.list = fuel.list.filter(x => x.id !== b.id);
+  else if (b.do === 'trip') fuel.trip = String(b.name ?? '').trim().slice(0, 60);
+  await writeAtomic(FUEL, JSON.stringify(fuel)); return fuel;
+}
+async function apiPhoto(req, q) {
+  if (req.headers['content-type'] !== 'image/jpeg') throw new HttpError(415, 'Photos only');
+  let n = 0; const parts = []; for await (const c of req) { if ((n += c.length) > 8e6) throw new HttpError(413, 'Too large'); parts.push(c); }
+  const buf = Buffer.concat(parts); if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'Not a photo');
+  const kind = q.get('kind') === 'odo' ? 'odo' : 'pump', id = `${Date.now().toString(36)}-${kind}`, f = path.join(PHOTOS, `${id}.jpg`); await writeAtomic(f, buf);
+  try { await getOcr(); const items = JSON.parse((await run(OCR, [f], { timeout: 20e3 })).stdout); return { id, ...(kind === 'odo' ? parseOdo(items, +q.get('expect') || null) : parsePump(items)) }; }
+  catch (e) { console.warn('photo:', e.message.slice(0, 120)); return { id, failed: true }; }
+}
 // ---- links for friends: a separate little server, so the private app is never reachable through them ----
 const SHARES = path.join(DATA, 'shares.json');
 const book = shares({ file: SHARES, load: JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')), save: async (f, d) => { await writeAtomic(f, d); await chmod(f, 0o600); }, townOf: townNear });
@@ -749,6 +769,8 @@ async function handle(req, url) {
     case '/api/here': book.here(await body(req)); return shareView();
     case '/api/saved': return apiSaved(await body(req));
     case '/api/outlook': return apiOutlook(await body(req));
+    case '/api/fuel': return apiFuel(await body(req));
+    case '/api/photo': return apiPhoto(req, url.searchParams);
     case '/api/key': return saveKey(await body(req));
     case '/api/trip': await writeAtomic(TRIP, JSON.stringify(await body(req))); return { ok: true };
     default: throw new HttpError(404, 'Not found');
@@ -761,6 +783,7 @@ async function handle(req, url) {
     case '/api/roads511': return apiRoads511(url.searchParams);
     case '/api/shares': return shareView();
     case '/api/saved': return savedList();
+    case '/api/fuel': return fuel;
     case '/api/keys': return Object.fromEntries(Object.keys(await readKeys()).map(k => [k, true]));
     case '/api/wind': return apiWind(url.searchParams);
     case '/api/offline': return offline;

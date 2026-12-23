@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parsePump, parseOdo, tanks, summary, cleanFill } from '../lib/fuel.js';
+const I = (...t) => t.map(text => ({ text, conf: 1 }));
+test('pump photos: the math finds the right three numbers', () => {
+  assert.deepEqual(parsePump(I('28.41', 'THIS SALE $', '10.148', 'GALLONS', '2.799')), { total: 28.41, price: 2.799, gal: 10.148, sure: true });
+  const p = parsePump(I('REGULAR 2.799', 'PLUS 3.099', 'PREMIUM 3.499', '$31.45', '10.148', 'PUMP 12')); assert.deepEqual([p.gal, p.price, p.total, p.sure], [10.148, 3.099, 31.45, true]);
+});
+test('pump photos: a lost decimal point or a garbled number is worked out and flagged', () => {
+  const p = parsePump(I('31.07', 'THIS SALE $', 'I03', 'I1.', 'GALLONS', '2798฿')); assert.deepEqual([p.total, p.price, p.worked, p.sure], [31.07, 2.798, 'gal', false]); assert.ok(Math.abs(p.gal - 11.103) < 0.003);
+  assert.equal(parsePump(I('PLEASE PAY INSIDE')).gal, null);
+});
+test('odometer: skips the trip meter and prefers what is expected', () => {
+  assert.equal(parseOdo(I('ODO', '148732 mi', 'TRIP A', '206.4 mi')).odo, 148732); assert.equal(parseOdo(I('148,938')).odo, 148938);
+  assert.deepEqual(parseOdo(I('148938', '2026'), 148930), { odo: 148938, sure: true }); assert.equal(parseOdo(I('148138'), 148930).far, true); assert.equal(parseOdo(I('hello')).odo, null);
+});
+const f = (id, t, odo, gal, o = {}) => ({ id, t, odo, gal, price: 3, total: gal * 3, full: true, ...o });
+test('mileage runs from full tank to full tank, counting part fills', () => {
+  const x = tanks([f('a', 1, 1000, 9), f('b', 2, 1100, 3, { full: false }), f('c', 3, 1200, 7)]); assert.equal(x.length, 1); assert.equal(x[0].mpg, 20); assert.equal(tanks([f('a', 1, 1000, 9), f('b', 2, null, 5), f('c', 3, 1300, 10)])[0].mpg, 20);
+  assert.equal(tanks([f('a', 1, 1000, 9), f('b', 2, 1100, null), f('c', 3, 1300, 10)]).length, 1);
+});
+test('the first fill counts toward cost, never toward mileage', () => {
+  const s = summary([f('a', 100, 1000, 12, { gps: { m: 0, s: 0 } }), f('b', 9000, 1200, 10, { price: 2.5, total: 25, gps: { m: 1, s: 7200 } })]); assert.equal(s.mpg, 20); assert.equal(s.bought, 22); assert.equal(s.spent, 61); assert.equal(s.perMile, 0.125); assert.equal(s.driving, 7200); assert.equal(s.low.id, 'b'); assert.equal(summary([]), null);
+});
+test('entries are checked and completed', () => { const e = cleanFill({ total: '30', price: '3', odo: '5', photos: ['../x'] }); assert.equal(e.gal, 10); assert.deepEqual(e.photos, []); assert.equal(cleanFill({}), null); });
+import { fillGaps } from '../lib/fuel.js';
+const M = 1609.344, g = (m, s = 0) => ({ gps: { m: m * M, s } });
+test('gaps: a forgotten odometer comes from the miles the phone counted, forward or back', () => {
+  const l = fillGaps([f('a', 1, null, 9, g(0)), f('b', 2, 1200, 10, g(200)), f('c', 3, null, 10, g(400)), f('d', 4, 1604, 10, g(600))]);
+  assert.deepEqual(l.map(e => e.odo), [998, 1200, 1402, 1604]); assert.deepEqual(l.map(e => !!e.est.odo), [true, false, true, false]);
+});
+test('gaps: with no GPS either, miles are shared out by gallons, or stepped by measured mileage', () => {
+  assert.equal(fillGaps([f('a', 1, 1000, 9), f('b', 2, null, 5), f('c', 3, 1300, 10)])[1].odo, 1100);
+  const l = fillGaps([f('z', 0, null, 9), f('a', 1, 1000, 10), f('b', 2, 1200, 10), f('c', 3, null, 5)]); assert.equal(l[3].odo, 1300); assert.equal(l[0].odo, 800);
+});
+test('gaps: gallons from miles and measured mileage, price from the nearest fill-ups', () => {
+  const l = fillGaps([f('a', 1, 1000, 9, { price: 2 }), f('b', 2, 1200, 10, { price: 3 }), { id: 'c', t: 3, odo: 1300, full: true }, f('d', 4, 1500, 10, { price: 4 })]), c = l[2];
+  assert.equal(c.gal, 5); assert.equal(c.price, 3.5); assert.equal(c.total, 17.5); const s = summary(l); assert.equal(s.mpg, 20); assert.equal(s.est.mpg, false); assert.equal(s.est.spent, true); assert.equal(s.miles, 400);
+});
+test('gaps: far too many miles on one tank means a fill-up went unrecorded', () => {
+  const l = fillGaps([f('a', 1, 1000, 9), f('b', 2, 1200, 10), f('c', 3, 1600, 10), f('d', 4, 1800, 10)]), x = l.find(e => e.synth); assert.equal(x.gal, 10); assert.equal(x.odo, 1400); const s = summary(l); assert.equal(s.mpg, 20); assert.equal(s.bought, 49);
+  assert.equal(fillGaps([f('a', 1, 1000, 9), f('b', 2, 1200, 10), f('c', 3, 1430, 10)]).some(e => e.synth), false);
+});
+test('gaps: too little to go on stays blank, and nothing measured is changed', () => {
+  const only = fillGaps([f('a', 1, 1000, 9), { id: 'b', t: 2, full: true, town: 'X' }]); assert.ok(!only[1].gal && !only[1].odo); assert.equal(summary(only).mpg, null); assert.equal(only[1].price, 3);
+  const src = [f('a', 1, 1000, 9), f('b', 2, 1200, 10)]; assert.deepEqual(fillGaps(src).map(({ est, ...e }) => e), src); assert.ok(cleanFill({ town: 'Sidney' }));
+});

@@ -1,5 +1,6 @@
 import * as P from '/lib/plan.js';
 import * as O from '/lib/outlook.js';
+import * as F from '/lib/fuel.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
 
@@ -24,7 +25,7 @@ if (S.set.v < 2) { // travel times used to run 15% long; the learned pace made u
   S.set.v = 2; localStorage.setItem('settings', JSON.stringify(S.set));
 }
 // Fuel and sleep already used up, in metres and driving seconds. Counts up as you drive.
-const used = { fuel: 0, sleep: 0, meal: 0, ...JSON.parse(localStorage.getItem('used') ?? '{}') };
+const used = { fuel: 0, sleep: 0, meal: 0, odoM: 0, odoS: 0, ...JSON.parse(localStorage.getItem('used') ?? '{}') };
 const saveUsed = () => localStorage.setItem('used', JSON.stringify(used));
 const route = () => S.trip?.route;
 
@@ -575,7 +576,7 @@ function showMenu(on) { $('menu').hidden = !on; $('bMenu').setAttribute('aria-ex
 function renderMenu() {
   const ago = t => t ? (now() - t < 90 ? 'just now' : `${span(now() - t)} ago`) : 'not yet', b = (id, icon, label, on) => `<button type="button" data-m="${id}" ${on === undefined ? '' : `aria-pressed="${on}"`}><i>${icon}</i>${label}</button>`;
   $('menu').innerHTML = (S.nav ? `<div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}${S.set.sights ? b('sights', '🔭', 'Sights') : ''}</div>` : '')
-    + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
+    + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}${b('fuel', '⛽', 'Fuel log')}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
     + (S.nav ? `<div class="tiles small">${b('ahead', '', 'Ahead')}${b('stops', '', 'Stops')}${b('routes', '', 'Routes')}${b('settings', '', 'Setup')}${b('end', '', 'End trip')}</div>` : '')
     + `<button type="button" class="fresh" data-m="about">Forecast ${ago(S.wxAt)} · warnings ${ago(S.alertsAt)}<u>About the data</u></button>`;
   $('menu').querySelectorAll('[data-m]').forEach(x => x.onclick = () => {
@@ -613,7 +614,7 @@ function render() {
 }
 
 // ---- sheets ----
-const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips' };
+const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', fuel: 'Fuel log' };
 function openTab(t) { if (S.tab !== t) showMenu(false); S.open = null; S.tab = S.tab === t ? null : t; $('sheet').hidden = !S.tab; if (S.tab) { document.activeElement?.blur(); renderTab(); $('sheet').scrollTop = 0; } renderButtons(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || b.dataset.tab === 'settings' ? b.dataset.tab : 'plan'));
 $('sheetClose').onclick = () => openTab(S.tab);
@@ -761,6 +762,32 @@ const TABS = {
     const ov = box.querySelector('#sOver'); if (ov) ov.onclick = () => { if (!ov.dataset.sure) { ov.dataset.sure = 1; ov.textContent = `Replace the saved ${orig.name}?`; return; } api('/api/saved', { do: 'save', over: orig.id, trip: S.trip }, 15e3).then(j => { S.savedList = j; notice(`${orig.name} updated.`); renderTab(); }, e => notice(`That didn't save: ${e.message}`)); };
     box.querySelectorAll('[data-look]').forEach(b => b.onclick = () => openLook([...v.trips, ...v.recent].find(x => x.id === b.dataset.look)));
     const s = box.querySelector('#sSave'); if (s) s.onclick = () => api('/api/saved', { do: 'save', name: box.querySelector('#sName').value, trip: S.trip }, 15e3).then(j => { S.savedList = j; notice('Trip saved.'); document.activeElement?.blur(); renderTab(); }, e => notice(`That didn't save: ${e.message}`));
+  },
+  fuel(box) {
+    const v = S.fuel, f = S.fill ??= newFill(); if (!v) { box.innerHTML = '<p>Loading…</p>'; loadFuel().then(ok => { if (S.tab === 'fuel') ok ? renderTab() : box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; }); return; }
+    const all = v.list.concat(fuelQ.filter(q => !v.list.some(x => x.id === q.id))), names = [...new Set([...all].sort((a, b) => b.t - a.t).map(e => e.trip))], cur = S.fuelTrip ?? v.trip, log = F.fillGaps(all.filter(e => e.trip === cur), { tank: S.set.tank }).sort((a, b) => b.t - a.t), s = F.summary(log), ab = (on, x) => x && (on ? `≈ ${x}` : x), seg = new Map(F.tanks(log).map(x => [x.id, x]));
+    const money = x => `$${x.toFixed(2)}`, when = t => new Date(t * 1000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), num = (k, l, step) => `<label class="f">${l}<input data-f="${k}" type="number" inputmode="decimal" step="${step}" value="${f[k] ?? ''}"></label>`, at = e => e.town || e.name || when(e.t), localTime = t => { const d = new Date(t * 1000); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
+    box.innerHTML = `<p class="dim">Fill the tank each time, then snap the pump and the odometer. The second fill-up gives your first mileage.</p>
+      <div class="snap"><label class="wide">📷 Pump${f.pump ? ' ✓' : ''}<input type="file" accept="image/*" data-snap="pump"></label><label class="wide">📷 Odometer${f.odoPic ? ' ✓' : ''}<input type="file" accept="image/*" data-snap="odo"></label></div>
+      <p id="snapNote" role="status">${esc(f.note ?? '')}</p>
+      ${num('gal', 'Gallons', '0.001')}${num('price', 'Price per gallon', '0.001')}${num('total', 'Total paid', '0.01')}${num('odo', 'Odometer', '1')}
+      <label class="f">Where<input id="fWhere" maxlength="60" placeholder="${f.t || f.edit ? 'Town' : 'Filled in when driving'}" value="${esc(f.town ?? '')}"></label><label class="f">When<input type="datetime-local" id="fWhen" value="${localTime(f.t ?? now())}"></label><label class="f">Tank<select id="fFull"><option value="1" ${f.full ? 'selected' : ''}>Filled up</option><option value="0" ${f.full ? '' : 'selected'}>Only part way</option></select></label>
+      <button class="primary" id="fSave">${f.edit ? 'Save changes' : 'Add to log'}</button>${f.edit ? '<button class="wide" id="fDrop">Delete this fill-up</button><button class="wide" id="fNew">Cancel</button>' : ''}
+      <h3>${esc(cur || 'This trip')}</h3>${s ? `<div class="stats">${[[ab(s.est.mpg, s.mpg && s.mpg.toFixed(1)), 'miles per gallon'], [ab(s.est.covered, s.covered && Math.round(s.covered).toLocaleString()), 'miles'], [ab(s.est.bought, s.bought && s.bought.toFixed(1)), 'gallons bought'], [ab(s.est.spent, s.spent && money(s.spent)), 'spent on gas'], [ab(s.est.spent, s.avg && money(s.avg)), 'average a gallon'], [ab(s.est.spent || s.est.mpg, s.perMile && `${(s.perMile * 100).toFixed(1)}¢`), 'a mile'], [s.driving && span(s.driving), 'driving'], [s.to > s.from && span(s.to - s.from), 'first to last fill-up']].filter(x => x[0]).map(([a, b]) => `<div><b>${a}</b><small>${b}</small></div>`).join('')}</div>
+      ${s.est.fills ? `<p class="dim"><small>≈ means estimated: ${s.est.fills} of ${s.fills} fill-ups had something missing. ${s.est.mpg ? 'Mileage gets solid once two fill-ups in a row have both photos.' : `Mileage is measured, over ${Math.round(s.miles).toLocaleString()} miles.`}</small></p>` : ''}${s.unknown ? `<p class="dim"><small>${s.unknown} fill-up${s.unknown > 1 ? 's don\'t' : ' doesn\'t'} have enough to estimate gallons yet, so the totals are low.</small></p>` : ''}
+      ${s.low && s.low !== s.high ? `<p>Cheapest gas: ${money(s.low.price)} (${esc(at(s.low))}). Most expensive: ${money(s.high.price)} (${esc(at(s.high))}).</p>` : ''}${s.best && s.best !== s.worst ? `<p>Best tank: ${s.best.mpg.toFixed(1)} mpg, into ${esc(at(s.best.to))}. Worst: ${s.worst.mpg.toFixed(1)}, into ${esc(at(s.worst.to))}.</p>` : ''}` : '<p class="dim">No fill-ups yet.</p>'}
+      ${log.map(e => { const x = seg.get(e.id); return `<button class="row" data-fill="${e.id}"><span class="grow"><b>${esc(e.synth ? 'Probably a missed fill-up' : e.town || e.name || when(e.t))}</b><small>${[ab(e.synth, when(e.t)), ab(e.est.gal, e.gal && `${e.gal.toFixed(e.est.gal ? 1 : 2)} gal`), ab(e.est.price, e.price && `${money(e.price)}/gal`), ab(e.est.odo, e.odo && `${e.odo.toLocaleString()} mi`), !e.full && 'part fill', fuelQ.some(q => q.id === e.id) && 'waiting to send'].filter(Boolean).join(' · ')}</small></span><span class="t">${x && !e.est.gal ? `${ab(x.est, x.mpg.toFixed(1))}<small>mpg</small>` : ''}</span></button>`; }).join('')}
+      ${names.length > 1 ? `<h3>Other trips</h3><div class="chips">${names.map(n => `<button data-ft="${esc(n)}" aria-pressed="${n === cur}">${esc(n || 'First log')}</button>`).join('')}</div>` : ''}
+      <h3>Start a new log</h3><input id="fTrip" maxlength="60" placeholder="Name, like Westbound December" aria-label="Name for the new log"><button class="wide" id="fStart">Start new log</button><p class="dim"><small>Photos are read on your laptop and kept there. Check the numbers before saving: glare and digital displays can fool it. Missed one? Save what you have, and the rest is estimated.</small></p>`;
+    const q = x => box.querySelector(x), set = (k, val) => { f[k] = val === '' ? null : +val; };
+    box.querySelectorAll('[data-f]').forEach(i => { i.oninput = () => set(i.dataset.f, i.value); i.onchange = () => { const c = F.cleanFill(f); if (c) for (const k of ['gal', 'price', 'total']) if (!f[k] && c[k]) { f[k] = c[k]; q(`[data-f=${k}]`).value = c[k]; } }; });
+    box.querySelectorAll('[data-snap]').forEach(i => i.onchange = () => i.files[0] && snap(f, i.dataset.snap, i.files[0]));
+    q('#fWhere').oninput = e => { f.town = e.target.value; };
+    q('#fWhen').onchange = e => { const t = new Date(e.target.value) / 1000; if (t) f.t = t; }; q('#fFull').onchange = e => { f.full = e.target.value === '1'; };
+    q('#fSave').onclick = () => saveFill(f); if (f.edit) { q('#fNew').onclick = () => { S.fill = null; renderTab(); }; q('#fDrop').onclick = e => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Delete it?'; return; } fuelQ = fuelQ.filter(x => x.id !== f.id); keepQ(); api('/api/fuel', { do: 'drop', id: f.id }, 15e3).then(j => { S.fuel = j; S.fill = null; renderTab(); }, () => notice('Can\'t reach the laptop. Try again.')); }; }
+    box.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { const e = all.find(e => e.id === b.dataset.fill), g = log.find(e => e.id === b.dataset.fill); S.fill = e ? { ...e, edit: true } : { ...newFill(), t: g.t, trip: cur, note: 'Fill in what you remember. Anything left blank is estimated.' }; renderTab(); $('sheet').scrollTop = 0; });
+    box.querySelectorAll('[data-ft]').forEach(b => b.onclick = () => { S.fuelTrip = b.dataset.ft; renderTab(); });
+    q('#fStart').onclick = () => { const name = q('#fTrip').value.trim(); if (!name) return q('#fTrip').focus(); api('/api/fuel', { do: 'trip', name }, 15e3).then(j => { S.fuel = j; S.fuelTrip = null; document.activeElement?.blur(); renderTab(); }, () => notice('Can\'t reach the laptop. Try again.')); };
   },
   share(box) {
     const v = S.share, moving = S.nav && (S.gps?.speed ?? 0) > 2.5, to = S.shareTo && (S.shareTo === 'all' || v?.list.some(s => s.id === S.shareTo)) ? S.shareTo : v?.list.length === 1 ? v.list[0].id : 'all';
@@ -977,6 +1004,45 @@ async function loadStops(waiting = false) {
   placePois(); compute();
 }
 /** One town's places to eat. */
+// ---- fuel log ----
+let fuelQ = JSON.parse(localStorage.getItem('fuelQ') ?? '[]');
+const keepQ = () => localStorage.setItem('fuelQ', JSON.stringify(fuelQ)), newFill = () => ({ id: Math.random().toString(36).slice(2, 12), full: true, photos: [] });
+/** Fetch the log, first handing over anything saved while the laptop was out of reach. */
+async function loadFuel() {
+  try { for (const e of [...fuelQ]) { S.fuel = await api('/api/fuel', { do: 'save', entry: e }, 12e3); fuelQ = fuelQ.filter(x => x.id !== e.id); keepQ(); } S.fuel = await api('/api/fuel', undefined, 12e3); return true; } catch { return !!S.fuel; }
+}
+setInterval(() => { if (fuelQ.length) loadFuel(); }, 60e3);
+/** What the odometer should say now, from the last logged reading plus the miles driven since. */
+const expectOdo = () => { const e = S.fuel?.list.filter(x => x.odo && x.gps).sort((a, b) => b.t - a.t)[0], m = e && used.odoM - e.gps.m; return e && m >= 0 ? Math.round(e.odo + m / MI) : null; };
+async function snap(f, kind, file) {
+  const say2 = t => { f.note = t; const n = $('snapNote'); if (n) n.textContent = t; }, old = now() - file.lastModified / 1000 > 1800; say2('Reading the photo…');
+  if (old) f.t = file.lastModified / 1000;
+  try {
+    const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)), ex = old ? null : expectOdo(), r = await fetch(`/api/photo?kind=${kind}${ex ? `&expect=${ex}` : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout(150e3) }), j = await r.json(); if (!r.ok) throw new Error(j.error);
+    f.photos.push(j.id); f[kind === 'odo' ? 'odoPic' : 'pump'] = true;
+    if (j.failed) f.note = 'Photo kept, but it couldn\'t be read. Type the numbers in.';
+    else if (kind === 'odo') { if (j.odo) f.odo = j.odo; f.note = !j.odo ? 'Couldn\'t find the odometer in that photo. Type it in, or try closer.' : j.far ? `That's far from the ${ex.toLocaleString()} I expected. Please check it.` : 'Check that the odometer is right.'; }
+    else { for (const x of ['gal', 'price', 'total']) if (j[x]) f[x] = j[x]; f.note = j.sure ? 'Read all three, and the math adds up.' : j.worked ? `Worked out the ${{ gal: 'gallons', price: 'price', total: 'total' }[j.worked]} from the other two. Please check.` : 'Couldn\'t read it all. Fill in what\'s missing, or try closer.'; }
+  } catch (e) { f.note = `Couldn't read that photo: ${e.message}. You can type the numbers in.`; }
+  if (S.tab === 'fuel' && S.fill === f) renderTab();
+}
+/** Stopped for gas and nothing logged: note the stop, so its gallons and cost can be estimated. */
+function noteFill(at, sec) {
+  if (qs.has('sim') || !S.fuel?.list.length || S.fuel.list.concat(fuelQ).some(e => now() - e.t < sec + 900)) return null;
+  const e = F.cleanFill({ ...newFill(), auto: true, t: now() - sec / 2, trip: S.fuel.trip, town: townAt(S.d) ?? '', name: truckNear(at)?.name ?? '', gps: { m: used.odoM, s: used.odoS } }); fuelQ.push(e); keepQ(); loadFuel(); return e.id;
+}
+const dropFill = id => { fuelQ = fuelQ.filter(x => x.id !== id); keepQ(); return api('/api/fuel', { do: 'drop', id }, 15e3).then(j => { S.fuel = j; }).catch(() => {}); };
+async function saveFill(f) {
+  const fresh = !f.edit && (!f.t || now() - f.t < 1800), g = S.gps && now() - S.gps.t < 300 ? S.gps : null, stop = active().find(s => s.at && !s.done);
+  const e = F.cleanFill({ ...f, trip: f.trip ?? S.fuel?.trip ?? '', ...(fresh && { name: stop?.name ?? '', town: f.town || (stop?.town ?? (g && S.nav ? townAt(S.d) : '') ?? ''), gps: { m: used.odoM, s: used.odoS } }) });
+  if (!e) return notice('Add at least one number, or where it was.');
+  // The app may already have noted this stop on its own.
+  const noted = fresh && S.fuel?.list.find(x => x.auto && e.t - x.t < 5400 && x.gps && Math.abs(used.odoM - x.gps.m) < 3000); if (noted) { e.id = noted.id; e.gps = noted.gps; }
+  if (fresh && e.full && e.gal) { used.fuel = 0; saveUsed(); compute(); }
+  fuelQ = [...fuelQ.filter(x => x.id !== e.id), e]; keepQ(); S.fill = null; document.activeElement?.blur(); await loadFuel();
+  const x = S.fuel && F.tanks(S.fuel.list.filter(y => y.trip === e.trip)).find(y => y.id === e.id); notice(`${fuelQ.length ? 'Saved on the phone until the laptop\'s back.' : 'Saved.'}${x ? ` ${x.mpg.toFixed(1)} mpg over ${Math.round(x.miles)} miles.` : ''}`, 10); if (S.tab === 'fuel') renderTab();
+}
 // ---- saved trips, and which day to go ----
 /** Use a route whose stops already know their place along it. */
 function putRoute(r, stops) { S.trip.stops = stops; r.legEnds = [...stops.map(s => s.d), r.dist]; setRoute(r, [...stops]); }
@@ -1064,7 +1130,7 @@ async function tellFriends() {
   const next = S.nav && x ? active().filter(s => !s.at && s.d > S.d).sort((a, b) => a.d - b.d).slice(0, 4).map(s => ({ kind: s.kind ?? '', town: (s.town ?? townAt(s.d) ?? '').split(',')[0], at: x.eta(s.d) })) : [];
   try { gotShares(await api('/api/here', { limit: S.set.detour, t: g.t, lon: g.lon, lat: g.lat, moving: (g.speed ?? 0) > 2.2, brg: car?.brg ?? g.heading, nav: S.nav, paused: !!S.trip?.paused, temp: w ? w.temp * 9 / 5 + 32 : null, wx: w?.label, icon: w?.icon, elev: m === null ? null : m * 3.28084, arrive: S.nav ? x?.arrive : null, left: S.nav && r ? r.dist - S.d : null, hazard: rough ? `${rough.text} ahead` : z ? `${stormName(z)} ahead` : '', sev: rough ? rough.level : z ? z.peak : 0, next }, 12e3)); } catch { /* no signal: friends see how old the last one is */ }
 }
-setInterval(tellFriends, 15e3); setTimeout(loadShares, 2500);
+setInterval(tellFriends, 15e3); setTimeout(loadShares, 2500); setTimeout(() => loadFuel(), 3500);
 // ---- places friends suggest ----
 const openTips = () => (S.share?.msgs ?? []).filter(m => m.tip && !m.status);
 /** A suggestion as a stop on this route, or why it can't be one yet. */
@@ -1629,7 +1695,7 @@ const truckNear = p => [...S.pois.filter(x => x.kind === 'truck'), ...S.trip.sto
 function stoodStill(at, sec) {
   if (sec >= 2.5 * 3600) used.sleep = 0;
   const was = { ...used }, undo = (k, l) => [l, () => { used[k] += was[k]; saveUsed(); compute(); }], did = [], acts = [];
-  if (sec >= 180 && used.fuel > 25 * MI && truckNear(at)) { used.fuel = 0; did.push('a fill-up'); acts.push(undo('fuel', 'Didn\'t fill up')); }
+  if (sec >= 180 && used.fuel > 25 * MI && truckNear(at)) { used.fuel = 0; did.push('a fill-up'); const id = noteFill(at, sec), [l, f] = undo('fuel', 'Didn\'t fill up'); acts.push([l, () => { f(); if (id) dropFill(id); }]); }
   // Half an hour next to a place to eat, unless it was a night's sleep.
   if (sec >= 1500 && sec < 2.5 * 3600 && used.meal > 3600 && [...S.food, ...S.trip.stops.filter(x => x.kind === 'food')].some(x => P.haversine([x.lon, x.lat], [at.lon, at.lat]) < 250)) { used.meal = 0; did.push('a meal'); acts.push(undo('meal', 'Didn\'t eat')); }
   if (did.length) ask(`Counted that stop as ${did.join(' and ')}.`, acts);
@@ -1649,7 +1715,7 @@ function trackStops(g) {
   for (const s of active()) {
     const far = P.haversine([s.lon, s.lat], [g.lon, g.lat]), left = s.d - S.d; s.min = Math.min(s.min ?? Infinity, far);
     if (onRoute && !S.trip.paused && s.kind && !s.said && left < 2.2 * MI && left > 0.3 * MI) { s.said = true; say(`${s.name} in ${spokenMiles(left)}. You planned to stop for ${spokenSpan(s.sec)}.`); }
-    if (!s.at && g.speed < 3 && far < (s.kind ? 600 : 300)) { s.at = now(); notice(`You're at ${s.name}. The plan updates when you leave.`); saveTrip(); }
+    if (!s.at && g.speed < 3 && far < (s.kind ? 600 : 300)) { s.at = now(); if (['truck', 'gas'].includes(s.kind)) ask(`You're at ${s.name}. Filling up?`, [['Log it', () => { if (S.tab !== 'fuel') openTab('fuel'); }]], 120); else notice(`You're at ${s.name}. The plan updates when you leave.`); saveTrip(); }
     else if (s.at && far > 900) { s.done = true; saveTrip(); }
     else if (!s.at && ((onRoute && left < -800) || (s.kind && s.kind !== 'sight' && s.min < 2500 && far > s.min + 1600 && g.speed > 18))) { s.done = true; missed = true; notice(`Passed ${s.name}. It's out of the plan.`, 8); }
   }
@@ -1680,8 +1746,8 @@ function onFix(g) {
   if (!S.nav || !route()) return;
   const before = S.d, dt = prev ? g.t - prev.t : 0, moved = prev ? P.haversine([prev.lon, prev.lat], [g.lon, g.lat]) : 0; match();
   // Every mile counts toward fuel and sleep: on the route, on a detour, or while the page was asleep.
-  if (dt > 0 && dt < 20) { if (g.speed > 1 && moved < 70 * dt) { used.fuel += moved; used.sleep += dt; used.meal += dt; } }
-  else if (prev && onRoute && S.d > before && S.d - before < 45 * dt) { used.fuel += S.d - before; const h = Math.min(dt, (P.modelTime(route(), S.d) - P.modelTime(route(), before)) * S.set.pace); used.sleep += h; used.meal += h; }
+  if (dt > 0 && dt < 20) { if (g.speed > 1 && moved < 70 * dt) { used.fuel += moved; used.odoM += moved; used.odoS += dt; used.sleep += dt; used.meal += dt; } }
+  else if (prev && onRoute && S.d > before && S.d - before < 45 * dt) { used.fuel += S.d - before; used.odoM += S.d - before; const h = Math.min(dt, (P.modelTime(route(), S.d) - P.modelTime(route(), before)) * S.set.pace); used.sleep += h; used.odoS += h; used.meal += h; }
   if (now() - (onFix.saved ?? 0) > 30) { onFix.saved = now(); if (!qs.has('sim')) saveUsed(); }
   trackHalt(g, prev); trackStops(g);
   const p = S.trip.paused;
