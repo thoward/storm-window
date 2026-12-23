@@ -52,3 +52,7 @@ test('drive log points: bad numbers are dropped, bad places refused', () => {
   const p = cleanPoint({ t: 1.8e9, lon: -104.5, lat: 41.1, mps: 31.234, ele: null, wind: 'x', extra: 1 }); assert.equal(p.mps, 31.2); assert.equal(p.wind, null); assert.equal(p.ele, null); assert.ok(!('extra' in p));
   assert.equal(cleanPoint({ t: 1.8e9, lon: 400, lat: 1 }), null); assert.equal(cleanPoint(null), null);
 });
+
+test('pump photos: a real Love\'s pump with no price and a missed decimal point', () => {
+  const p = parsePump(I('Loves', 'This Sale', '2704', '9.328', 'Gallons', 'ATTENTION: Pay-at-the-Pump Customers', 'Holds Range From $1 - $125 and Can Last 24 - 72 Hours.')); assert.deepEqual([p.total, p.gal, p.price, p.worked, p.sure], [27.04, 9.328, 2.899, 'price', false]);
+});
