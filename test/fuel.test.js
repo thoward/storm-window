@@ -56,3 +56,7 @@ test('drive log points: bad numbers are dropped, bad places refused', () => {
 test('pump photos: a real Love\'s pump with no price and a missed decimal point', () => {
   const p = parsePump(I('Loves', 'This Sale', '2704', '9.328', 'Gallons', 'ATTENTION: Pay-at-the-Pump Customers', 'Holds Range From $1 - $125 and Can Last 24 - 72 Hours.')); assert.deepEqual([p.total, p.gal, p.price, p.worked, p.sure], [27.04, 9.328, 2.899, 'price', false]);
 });
+
+test('gaps: only the total paid is known, so gallons come from nearby prices', () => {
+  const c = fillGaps([f('a', 1, 1000, 9, { price: 2.9 }), f('b', 2, 1200, 10, { price: 2.9 }), { id: 'c', t: 3, odo: 1400, total: 30, full: true }, f('d', 4, 1600, 10, { price: 3.1 })])[2]; assert.equal(c.price, 3); assert.equal(c.gal, 10); assert.equal(c.total, 30); assert.ok(c.est.gal && c.est.price && !c.est.total);
+});
