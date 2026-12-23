@@ -57,6 +57,7 @@ Update this table with what's learned once Cloudflare works.
 | `trip.json` | Current trip | Yes |
 | `saved.json` | Saved and recent trips | Yes |
 | `fuel.json`, `fuel/*.jpg` | Fuel log and photos | Yes |
+| `track.jsonl` | Drive log: location history | Yes |
 | `shares.json` | Friends' links and messages (secret tokens) | Yes |
 | `keys.json` | Utah and Idaho road report keys (secret) | No; set in each place |
 | `forecast.json`, `outlook.json`, `hours.json`, `sights-*.json`, `tile-stops-*.json`, `planet.json`, `tiles/` | Saved copies of public data | No; can be fetched again |
@@ -147,6 +148,7 @@ Steps 1–4 are the useful minimum for choosing a mode per trip.
 
 - **Android app** with GPS and voice while in the background. The `background-voice` branch has a web experiment that estimates position; it's paused.
 - **OBD-II reader:** Web Bluetooth covers Low Energy adapters in Chrome on Android. Chrome planned Bluetooth Classic support on Android for version 137; confirm on the phone. Needs the adapter's brand and model and the car's make, model and year.
+- **Mileage map in the trip report:** the route colored by mpg. `data/track.jsonl` has a point per kilometer (place, speed, height, wind, temperature, miles counted). Fill-ups only give an average per tank, so color by tank first. Then fit a simple model (climb, headwind, speed, cold) to those averages to estimate shorter stretches, marked as estimates. An OBD-II reader would measure it directly. Uses: compare routes by gas as well as time, and pick fuel stops. The drive log must sync like the trip does.
 - **Smarter fuel range** from hills, wind, temperature and measured mileage, and gas stops chosen from it.
 - **Restart by itself** if the laptop server crashes. Nothing does this today.
 - **Oregon road reports** (TripCheck) aren't covered.

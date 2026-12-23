@@ -1005,6 +1005,18 @@ async function loadStops(waiting = false) {
   placePois(); compute();
 }
 /** One town's places to eat. */
+// ---- drive log: a point every kilometer, kept on the phone until the laptop has it ----
+let crumbs = JSON.parse(localStorage.getItem('crumbs') ?? '[]'), crumbAt = null;
+function dropCrumb(g) {
+  if (crumbAt !== null && used.odoM - crumbAt < 1000) return; crumbAt = used.odoM;
+  const w = S.plan && P.weatherAt(nearest(S.d)?.wx, now()), seen = P.nearestWind(air.list, g, now()), x = seen ?? w;
+  crumbs.push({ t: Math.round(g.t), lon: g.lon, lat: g.lat, odoM: used.odoM, mps: g.speed, ele: elevation(g.lon, g.lat), brg: g.heading, temp: w?.temp, wind: x?.wind, gust: x?.gust, dir: x?.dir, seen: !!seen });
+  crumbs = crumbs.slice(-4000); try { localStorage.setItem('crumbs', JSON.stringify(crumbs)); } catch {}
+}
+setInterval(async () => {
+  if (!crumbs.length) return; const sent = crumbs.slice(), end = sent.at(-1);
+  try { await api('/api/track', { points: sent }, 12e3); crumbs = crumbs.slice(crumbs.indexOf(end) + 1); localStorage.setItem('crumbs', JSON.stringify(crumbs)); } catch {}
+}, 60e3);
 // ---- fuel log ----
 let fuelQ = JSON.parse(localStorage.getItem('fuelQ') ?? '[]');
 const keepQ = () => localStorage.setItem('fuelQ', JSON.stringify(fuelQ)), newFill = () => ({ id: Math.random().toString(36).slice(2, 12), full: true, photos: [] });
@@ -1750,7 +1762,7 @@ function onFix(g) {
   if (dt > 0 && dt < 20) { if (g.speed > 1 && moved < 70 * dt) { used.fuel += moved; used.odoM += moved; used.odoS += dt; used.sleep += dt; used.meal += dt; } }
   else if (prev && onRoute && S.d > before && S.d - before < 45 * dt) { used.fuel += S.d - before; used.odoM += S.d - before; const h = Math.min(dt, (P.modelTime(route(), S.d) - P.modelTime(route(), before)) * S.set.pace); used.sleep += h; used.odoS += h; used.meal += h; }
   if (now() - (onFix.saved ?? 0) > 30) { onFix.saved = now(); if (!qs.has('sim')) saveUsed(); }
-  trackHalt(g, prev); trackStops(g);
+  if (!qs.has('sim')) dropCrumb(g); trackHalt(g, prev); trackStops(g);
   const p = S.trip.paused;
   if (p) {
     // Back on the route and rolling for 20 seconds after a detour: pick up again.

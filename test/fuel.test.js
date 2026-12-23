@@ -47,3 +47,8 @@ test('gaps: too little to go on stays blank, and nothing measured is changed', (
 });
 
 test('"check later" stays on an entry until it is confirmed', () => { assert.equal(cleanFill({ gal: 9, check: true }).check, true); assert.ok(!('check' in cleanFill({ gal: 9, check: false }))); });
+import { cleanPoint } from '../lib/fuel.js';
+test('drive log points: bad numbers are dropped, bad places refused', () => {
+  const p = cleanPoint({ t: 1.8e9, lon: -104.5, lat: 41.1, mps: 31.234, ele: null, wind: 'x', extra: 1 }); assert.equal(p.mps, 31.2); assert.equal(p.wind, null); assert.equal(p.ele, null); assert.ok(!('extra' in p));
+  assert.equal(cleanPoint({ t: 1.8e9, lon: 400, lat: 1 }), null); assert.equal(cleanPoint(null), null);
+});

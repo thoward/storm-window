@@ -1,7 +1,7 @@
 // StormWindow server: serves the app and fetches routes, forecasts, radar and map tiles.
 // Listens on localhost only; `tailscale serve` puts it on your tailnet over HTTPS.
 import http from 'node:http';
-import { readFile, writeFile, mkdir, rename, stat, chmod } from 'node:fs/promises';
+import { appendFile, readFile, writeFile, mkdir, rename, stat, chmod } from 'node:fs/promises';
 import { gzip as gz } from 'node:zlib';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -13,7 +13,7 @@ import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIO
 import { bearing, haversine, pointAt, project } from './lib/plan.js';
 import { parseReport } from './lib/wydot.js';
 import { MODELS, VARS, joinLegs, offAt, outlook, tidyRecent, outlookPoints, splitModels, template } from './lib/outlook.js';
-import { cleanFill, parseOdo, parsePump } from './lib/fuel.js';
+import { cleanFill, cleanPoint, parseOdo, parsePump } from './lib/fuel.js';
 import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
@@ -729,6 +729,15 @@ async function apiFuel(b) {
   else if (b.do === 'trip') fuel.trip = String(b.name ?? '').trim().slice(0, 60);
   await writeAtomic(FUEL, JSON.stringify(fuel)); return fuel;
 }
+// The drive log, one point a line, so mileage can be laid along the road later. It stays in data/, like the trip.
+const TRACK = path.join(DATA, 'track.jsonl'); let trackEnd = JSON.parse((await readFile(TRACK, 'utf8').catch(() => '')).trim().split('\n').at(-1) || '{}').t ?? 0, trackTail = Promise.resolve();
+/** Points already written are skipped, so the phone can safely send a batch again. */
+function apiTrack(b) {
+  const run = trackTail.then(async () => {
+    const fresh = (Array.isArray(b.points) ? b.points : []).slice(0, 5000).map(cleanPoint).filter(p => p && p.t < now() + 600).sort((x, y) => x.t - y.t).filter(p => p.t > trackEnd);
+    if (fresh.length) { await mkdir(DATA, { recursive: true }); await appendFile(TRACK, fresh.map(p => JSON.stringify(p) + '\n').join('')); trackEnd = fresh.at(-1).t; } return { ok: true, added: fresh.length };
+  }); trackTail = run.catch(() => {}); return run;
+}
 async function apiPhoto(req, q) {
   if (req.headers['content-type'] !== 'image/jpeg') throw new HttpError(415, 'Photos only');
   let n = 0; const parts = []; for await (const c of req) { if ((n += c.length) > 8e6) throw new HttpError(413, 'Too large'); parts.push(c); }
@@ -770,6 +779,7 @@ async function handle(req, url) {
     case '/api/saved': return apiSaved(await body(req));
     case '/api/outlook': return apiOutlook(await body(req));
     case '/api/fuel': return apiFuel(await body(req));
+    case '/api/track': return apiTrack(await body(req));
     case '/api/photo': return apiPhoto(req, url.searchParams);
     case '/api/key': return saveKey(await body(req));
     case '/api/trip': await writeAtomic(TRIP, JSON.stringify(await body(req))); return { ok: true };
