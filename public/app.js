@@ -10,7 +10,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto' };
+const DEFAULTS = { v: 1, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', bg: 0 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -182,11 +182,12 @@ function wake() {
   if (document.hidden || Date.now() - wokeAt < 1000) return;
   wokeAt = Date.now();
   const away = hiddenAt ? now() - hiddenAt : 0; hiddenAt = 0;
-  compute(); tries.clear(); limits.retry = 0; radarTick(); watchGps();
+  renderBanner(); watchGps(); // show the best guess first, then do the slow work
+  compute(); tries.clear(); limits.retry = 0; radarTick();
   if (away > 60 || misses || now() - S.wxAt > 300) { misses = 0; refresh(true); }
   if (S.nav) lockScreen();
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = now(); else wake(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { hiddenAt = now(); wentAway(); } else wake(); });
 addEventListener('pageshow', e => { if (e.persisted) wake(); });
 addEventListener('online', wake);
 
@@ -376,7 +377,7 @@ function follow(ts) {
   const v = g.speed ?? 0, age = clamp((performance.now() - S.gpsAt) / 1000, 0, 2.5), near = k => 1 - Math.exp(-dt / k);
   let to, heading, d = null;
   if (onRoute) {
-    const target = Math.min(r.dist, S.d + v * age);
+    const target = guess()?.d ?? Math.min(r.dist, S.d + v * age);
     d = car?.route === r && car.d !== null && Math.abs(target - car.d) < 250 ? car.d + v * dt : target;
     d += (target - d) * near(0.7);
     to = P.pointAt(r, d); heading = P.bearing(to, P.pointAt(r, Math.min(r.dist, d + 30)));
@@ -763,6 +764,8 @@ const TABS = {
       <label class="f">Pace<select data-s="pace">${[...new Set([0.92, 1, 1.1, 1.2, +S.set.pace.toFixed(2)])].sort().map(v => `<option value="${v}" ${v === +S.set.pace.toFixed(2) ? 'selected' : ''}>${v < 0.96 ? 'Fast' : v <= 1.04 ? 'Typical' : v <= 1.12 ? 'Relaxed' : 'Slow'} (${v})</option>`).join('')}</select></label>
       <p class="dim"><small>Pace adjusts itself to how you drive.</small></p>
       <label class="f">Colors<select data-s="theme">${['auto', 'light', 'dark'].map(v => `<option ${v === S.set.theme ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="f">Voice in the background (test)<select data-s="bg">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === +S.set.bg ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <p class="dim"><small>Chrome gets no GPS in the background, so directions there are estimates and drift as you go. It can't tell when you stop. It may pause your music. Use a regular navigation app for exits.</small></p>
       <h3>Road report keys</h3><p>Utah and Idaho share live road reports with a free key. Make an account on each site, ask for a developer key, then paste it here.</p>${[['UT', 'www.udottraffic.utah.gov'], ['ID', '511.idaho.gov']].map(([st, h]) => `<label class="f">${DOT[st]}<input type="text" data-key="${st}" placeholder="Paste key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="dim"><small><span id="key${st}"></span> <a href="https://${h}/developers/doc" target="_blank" rel="noopener">Get a key</a></small></p>`).join('')}
       <h3>No signal</h3><p>Save the map along your route to the laptop, so it still draws in dead zones. Uses roughly 100 MB of data for a cross-country trip.</p><button class="wide" id="save" ${route() ? '' : 'disabled'}>Save map for this route</button><p id="saveState" class="dim"></p>
       <button class="wide" id="about">About the data</button>`;
@@ -773,7 +776,7 @@ const TABS = {
       try { await api('/api/key', { state: st, key }, 30e3); i.value = ''; e.textContent = 'Connected.'; loadReport(true); } catch (x) { e.textContent = `${x.message}`; }
     });
     box.querySelector('#about').onclick = () => openTab('about');
-    box.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const k = i.dataset.s; S.set[k] = i.type === 'checkbox' ? i.checked : k === 'theme' ? i.value : +i.value; saveSettings(); applyTheme(); compute(); });
+    box.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const k = i.dataset.s; S.set[k] = i.type === 'checkbox' ? i.checked : k === 'theme' ? i.value : +i.value; saveSettings(); applyTheme(); if (k === 'bg') { quietTrack(S.nav); loadClips(); } compute(); });
     const poll = async () => {
       const o = await api('/api/offline').catch(() => null), p = $('saveState'); if (!p || !o || o.state === 'idle') return;
       p.textContent = o.state === 'done' ? `Saved ${o.done - o.failed} of ${o.total} map tiles${o.failed ? '. Tap again to retry the rest.' : '.'}` : `Saving: ${Math.round(o.done / o.total * 100)}%, ${(o.bytes / 1e6).toFixed(0)} MB`;
@@ -1242,7 +1245,8 @@ function renderWind(w) {
 let lastD = 0, onRoute = true, offCount = 0, rerouting = false, lastReroute = 0, paceAcc = { model: 0, real: 0 };
 const said = new Set(); let stormSaid = null;
 const QUIET = s => s.type === 'depart' || s.type === 'new name' || ((s.type === 'continue' || s.type === 'notification') && (!s.mod || s.mod === 'straight'));
-const nextStep = () => route()?.steps.find(s => s.d > S.d + 8 && !QUIET(s));
+const stepAfter = d => route()?.steps.find(s => s.d > d + 8 && !QUIET(s));
+const nextStep = () => stepAfter(guess()?.d ?? S.d);
 function instruction(s) {
   const road = s.ref?.split(';')[0].trim() || s.name, onto = road ? ` onto ${road}` : '', to = s.dest ? ` toward ${s.dest.split(/[,;:]/).slice(0, 2).join(',').trim()}` : onto;
   const side = /left/.test(s.mod) ? 'left' : 'right', turn = s.mod === 'uturn' ? 'Make a U-turn' : s.mod === 'straight' ? 'Continue' : `Turn ${s.mod ?? side}`;
@@ -1268,11 +1272,11 @@ function renderBanner() {
   $('arrow').style.visibility = !onRoute || !S.gps ? 'hidden' : '';
   if (!onRoute || !S.gps) { $('bdist').textContent = S.gps ? (rerouting ? 'Rerouting…' : 'Off route') : 'Waiting for GPS'; $('btext').textContent = S.gps ? 'Follow the road while I find a new route' : 'Allow location access if asked'; $('lanes').textContent = ''; return; }
   if (!s) return;
-  const d = s.d - S.d;
+  const est = guess(), d = s.d - (est?.d ?? S.d);
   $('arrow').style.transform = `rotate(${ANGLE[s.mod] ?? 0}deg)`;
-  $('bdist').textContent = miles(d);
+  $('bdist').textContent = est ? `About ${miles(d)}` : miles(d);
   const stop = s.type === 'arrive' && active().find(x => Math.abs(x.d - s.d) < 50);
-  $('btext').textContent = stop ? `Arrive at ${stop.name}` : instruction(s);
+  $('btext').textContent = `${est ? 'Estimated, finding GPS · ' : ''}${stop ? `Arrive at ${stop.name}` : instruction(s)}`;
   const A = { left: '↰', right: '↱', straight: '↑', none: '↑', uturn: '⟲', 'slight left': '↖', 'slight right': '↗', 'sharp left': '↰', 'sharp right': '↱' };
   $('lanes').innerHTML = d < 3200 && s.lanes?.some(l => !l.ok) ? s.lanes.map(l => `<span class="${l.ok ? 'ok' : ''}">${A[l.dir?.[0]] ?? '↑'}</span>`).join('') : '';
 }
@@ -1363,7 +1367,7 @@ async function reroute() {
 function onFix(g) {
   const prev = S.gps;
   if (prev && g.heading == null) { const m = P.haversine([prev.lon, prev.lat], [g.lon, g.lat]); g.heading = m > 8 ? P.bearing([prev.lon, prev.lat], [g.lon, g.lat]) : prev.heading; if (g.speed == null) g.speed = m / Math.max(0.5, g.t - prev.t); }
-  S.gps = g; S.gpsAt = performance.now(); if (!prev) loadWind();
+  S.gps = g; S.gpsAt = performance.now(); if (!prev) loadWind(); if (guessed.size && !document.hidden) guessed.clear();
   if (!S.nav || !route()) me.setLngLat([g.lon, g.lat]).setRotation(g.heading ?? 0); me.addTo(map);
   if (!prev) { if (!route()) camera(); if (S.tab === 'plan' && !$('q')) renderTab(); }
   if (!S.nav || !route()) return;
@@ -1393,15 +1397,69 @@ function onFix(g) {
   if (S.scrub === null && S.view === 'overview' && now() - fitAt > 10) camera();
   if (now() - (onFix.last ?? 0) > 5) { onFix.last = now(); if (!dragging && !playing && S.scrub === null) compute(); speakWeather(); }
 }
+// ---- in the background: no GPS there, so guess, and say so ----
+const guessed = new Set(), clips = new Map();
+/** Best guess of where you are once fixes have stopped for a while; null while GPS is working. */
+function guess() {
+  const g = S.gps, r = route(); if (!S.nav || !g || !r || !onRoute || S.trip.paused || now() - g.t < 8) return null;
+  const e = P.estimate(r, { d: S.d, t: g.t, speed: g.speed ?? 0 }, now(), S.set.pace); return e.parked ? null : e;
+}
+/** Chrome keeps a page awake while it plays sound: ten seconds of noise far too quiet to hear, looped. */
+let quiet = null, clipPlayer = null;
+function quietTrack(on) {
+  if (!on || !S.set.bg) { quiet?.pause(); return; }
+  if (!quiet) {
+    const n = 80000, b = new DataView(new ArrayBuffer(44 + n * 2)), str = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, n * 2, true);
+    for (let i = 0; i < n; i++) b.setInt16(44 + i * 2, (Math.random() - 0.5) * 90, true);
+    quiet = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }))); quiet.loop = true; clipPlayer = new Audio();
+  }
+  quiet.play().then(() => { if (navigator.mediaSession) { navigator.mediaSession.metadata = new MediaMetadata({ title: 'StormWindow is guiding you', artist: 'Position is estimated in the background' }); } })
+    .catch(() => addEventListener('pointerup', () => { if (S.nav) quietTrack(true); }, { once: true })); // needs a tap first
+}
+const CUES = {
+  hello: () => 'Storm Window is in the background. Positions are estimated.',
+  blind: () => 'Storm Window can\'t follow you in the background right now. Open it when you start driving.',
+  far: s => `By my estimate, within the next few miles: ${instruction(s)}. Watch the signs.`,
+  near: s => `By my estimate, coming up soon: ${instruction(s)}. Watch the signs.`,
+  passed: s => `You may be past this turn: ${instruction(s)}. Open Storm Window to check. No more directions until you do.`,
+  stop: () => 'You should be near your planned stop. No more directions until you open Storm Window.',
+  check: () => 'I am still estimating your position. Open Storm Window for a moment, when it\'s safe.',
+};
+/** Fetch the clips while there is signal, so speaking later needs no laptop. */
+function loadClips() {
+  if (!S.set.bg || !S.nav || document.hidden) return;
+  const s = stepAfter(S.d), want = Object.entries(CUES).filter(([k]) => s || !['far', 'near', 'passed'].includes(k)).map(([, f]) => f(s));
+  for (const t of want) if (!clips.has(t)) { clips.set(t, null); fetch(`/api/voice?text=${encodeURIComponent(t)}`).then(r => r.ok ? r.blob() : Promise.reject(new Error(r.status))).then(b => clips.set(t, URL.createObjectURL(b))).catch(() => clips.delete(t)); }
+  for (const [t, u] of clips) if (u && !want.includes(t)) { URL.revokeObjectURL(u); clips.delete(t); }
+}
+setInterval(loadClips, 10e3);
+function sayBehind(text) {
+  const u = clips.get(text); if (!u || !clipPlayer) return say(text);
+  spoken = text; console.log('[clip]', text); if (!S.set.voice) return;
+  clipPlayer.src = u; clipPlayer.play().catch(() => say(text));
+}
+let anchorStep = null;
+function wentAway() {
+  if (!S.nav || !S.set.bg) return;
+  guessed.clear(); anchorStep = stepAfter(S.d) ?? null;
+  sayBehind(CUES[S.gps && onRoute && !S.trip.paused && S.gps.speed >= 5 && now() - S.gps.t < 30 ? 'hello' : 'blind']());
+}
+setInterval(() => {
+  if (!document.hidden || !S.set.bg) return;
+  const est = guess(); if (!est) return;
+  const stop = active().find(s => s.d > S.d + 50 && !s.at), c = P.guessCue(est, anchorStep, stop?.d ?? null, guessed); if (!c) return;
+  guessed.add(c.key); sayBehind(CUES[c.key.replace(/\d+$/, '')](anchorStep));
+}, 2000);
 let lock = null;
 async function lockScreen() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
 function startNav() {
-  stayed(); S.nav = true; S.trip.nav = true; S.trip.departAt = null; S.view = 'drive'; if (S.range === Infinity) S.range = 12; S.tab = null; $('sheet').hidden = true; said.clear(); halt = null; paceAcc = { model: 0, real: 0 };
+  quietTrack(true); stayed(); S.nav = true; S.trip.nav = true; S.trip.departAt = null; S.view = 'drive'; if (S.range === Infinity) S.range = 12; S.tab = null; $('sheet').hidden = true; said.clear(); halt = null; paceAcc = { model: 0, real: 0 };
   lockScreen(); saveTrip(); say('Starting.');
   if (S.gps) { match(true); if (offCount) { onRoute = false; reroute(); } }
   compute(); refresh(true); camera();
 }
-function endNav() { S.nav = false; if (S.trip) { S.trip.nav = false; S.trip.paused = null; } showMenu(false); S.view = 'overview'; S.d = 0; speeding.over = false; renderGauge(); lock?.release().catch(() => {}); saveTrip(); setScrub(null); compute(); camera(); }
+function endNav() { quietTrack(false); S.nav = false; if (S.trip) { S.trip.nav = false; S.trip.paused = null; } showMenu(false); S.view = 'overview'; S.d = 0; speeding.over = false; renderGauge(); lock?.release().catch(() => {}); saveTrip(); setScrub(null); compute(); camera(); }
 $('bGo').onclick = () => S.nav ? endNav() : startNav();
 
 let gpsProblem = '';

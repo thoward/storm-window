@@ -6,6 +6,7 @@ import { gzip as gz } from 'node:zlib';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
@@ -612,6 +613,19 @@ async function apiLimits(b) {
 const TRIP = path.join(DATA, 'trip.json');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const STATIC = { '/lib/plan.js': 'lib/plan.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
+// ---- spoken clips, made by the Mac's own voice, for when the phone's browser voice can't be used ----
+const voicing = new Map();
+async function apiVoice(q) {
+  const text = (q.get('text') ?? '').replace(/[\[\]\x00-\x1f]/g, ' ').trim(); if (!text || text.length > 300) throw new HttpError(400, 'Bad text');
+  const f = path.join(DATA, 'voice', `${createHash('sha1').update(text).digest('hex')}.m4a`), have = () => readFile(f).catch(() => null);
+  if (!voicing.has(f) && !(await have())) voicing.set(f, (async () => {
+    await mkdir(path.dirname(f), { recursive: true }); const tmp = f.replace('.m4a', `.${process.pid}.tmp.m4a`);
+    await new Promise((ok, no) => { const p = spawn('say', ['-o', tmp, '--file-format=m4af', '--data-format=aac', '-f', '-'], { timeout: 15000 }); p.on('error', no); p.on('close', c => c ? no(new Error('No voice available')) : ok()); p.stdin.on('error', () => {}); p.stdin.end(text); });
+    await rename(tmp, f);
+  })().finally(() => voicing.delete(f)));
+  await voicing.get(f);
+  return { type: 'audio/mp4', body: await readFile(f), age: 86400 };
+}
 async function body(req) {
   if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'JSON only');
   let n = 0; const parts = [];
@@ -644,6 +658,7 @@ async function handle(req, url) {
     case '/api/keys': return Object.fromEntries(Object.keys(await readKeys()).map(k => [k, true]));
     case '/api/wind': return apiWind(url.searchParams);
     case '/api/offline': return offline;
+    case '/api/voice': return apiVoice(url.searchParams);
     case '/api/search': return apiSearch(url.searchParams);
   }
   let m;
