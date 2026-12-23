@@ -173,3 +173,5 @@ summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
 
 .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; } .seg button { min-height: 50px; font-weight: 600; } .seg button[aria-pressed=true] { background: var(--go); color: var(--goink); }
 #side #bWatch { min-height: 36px; height: 36px; background: none; box-shadow: none; position: relative; z-index: 0; font-size: 13px; font-weight: 700; color: #04130e; } #bWatch::before { content: ''; position: absolute; z-index: -1; inset: 0; margin: auto; width: 24px; height: 24px; border-radius: 50%; background: #2fd39a; border: 2px solid var(--bg); } .dot-n { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: 11px; background: #2fd39a; color: #04130e; font: 700 13px/22px system-ui; text-align: center; margin-left: 4px; } .on-now { color: var(--go); font-weight: 600; }
+.snap .pick { min-height: 44px; margin-top: 6px; font-size: 15px; background: none; border: 1px solid var(--line); }
+.snap > div { flex: 1; min-width: 0; }
