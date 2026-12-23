@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { keepStops } from '../lib/plan.js';
 import assert from 'node:assert/strict';
-import { shares, shareServer, blur, publicRoute, cleanHere } from '../lib/share.js';
+import { shares, shareServer, blur, publicRoute, cleanHere, cleanTip, offRoute, detourMin } from '../lib/share.js';
 const now = () => Date.now() / 1000, town = () => 'Laramie, WY', fix = { lon: -105.59123, lat: 41.31456, moving: true, arrive: now() + 9000, left: 1e5, next: [{ kind: 'gas', town: 'Rawlins', at: now(), name: 'Exact Lot 7' }], secret: 'x', speed: 40 };
 const book = () => shares({ file: '', load: {}, save: async () => {}, townOf: town }), ROOT = new URL('..', import.meta.url).pathname;
 test('only listed fields are shared, and never speed', () => { const h = cleanHere(fix); assert.ok(!('secret' in h) && !('speed' in h) && !('name' in h.next[0])); assert.equal(cleanHere({ lon: 'a', lat: 1 }), null); });
@@ -21,4 +22,34 @@ test('links work without login, stay apart, and end when stopped; nothing else i
     assert.equal((await fetch(`${u}/s/${sam.token}/state`, { method: 'POST' })).status, 405); assert.equal(await say(alex.token, { text: 'x'.repeat(5000) }), 413);
     await b.change({ do: 'stop', id: sam.id }); assert.equal((await fetch(`${u}/s/${sam.token}/state`)).status, 404); assert.equal(b.view().msgs.length, 0);
   } finally { srv.close(); srv.closeAllConnections(); }
+});
+
+test('suggestions: checked, answered, and a "no" stays private', async () => {
+  assert.equal(cleanTip({ name: 'x', lon: 'a', lat: 1 }, town), null); assert.equal(cleanTip({ name: ' ', lon: 1, lat: 1 }, town), null); assert.equal(cleanTip({ name: 'x', lon: 1, lat: 1, osm: 'N1/../x' }, town).osm, null);
+  const b = book(); await b.change({ do: 'add', who: 'Sam' }); const s = b.find(b.view().list[0].token);
+  await b.hear(s, { tip: { name: 'Cafe', note: 'Pie!', lon: -109.46, lat: 41.52, osm: 'N12', food: true, status: 'added' } });
+  const m = b.view().msgs[0]; assert.equal(m.tip.town, 'Laramie, WY'); assert.equal(m.status, undefined); assert.match(m.text, /Cafe.*Pie!/);
+  await b.change({ do: 'tip', id: m.id, status: 'no' }); assert.ok(!JSON.stringify(b.state(s, 0)).includes('"no"')); assert.deepEqual(b.state(s, 0).added, []);
+  await b.change({ do: 'tip', id: m.id, status: 'added' }); assert.deepEqual(b.state(s, 0).added, [m.id]);
+});
+test('ending one link never makes later message numbers go backwards', async () => {
+  const b = book(); await b.change({ do: 'add', who: 'Sam' }); await b.change({ do: 'add', who: 'Alex' }); const [x, y] = b.view().list;
+  await b.change({ do: 'say', id: x.id, text: '1' }); await b.change({ do: 'say', id: y.id, text: '2' }); const top = b.view().msgs.at(-1).id; await b.change({ do: 'stop', id: y.id }); await new Promise(r => setTimeout(r, 2100));
+  await b.change({ do: 'say', id: x.id, text: '3' }); assert.ok(b.view().msgs.at(-1).id > top);
+});
+test('friends can search, with limits, and learn only the distance from the road they already see', async () => {
+  const b = book(); await b.change({ do: 'add', who: 'Sam' }); const t = b.view().list[0].token, n = 101, r = { coords: Array.from({ length: n }, (_, i) => [-100 - i / 100, 41]), cumD: Array.from({ length: n }, (_, i) => i * 839), dist: 83900 };
+  assert.ok(offRoute({ route: r }, -100, 41) > 3000); assert.ok(offRoute({ route: r }, -100.5, 41) < 5);
+  const srv = shareServer(b, ROOT, async () => ({ route: r, to: { name: 'Home' } }), town, async () => ({ results: [{ name: 'Cafe', detail: 'x', lon: -100.5, lat: 41, secret: 1 }] })).listen(0, '127.0.0.1'); await new Promise(r => srv.once('listening', r)); const u = `http://127.0.0.1:${srv.address().port}/s/${t}/find?q=cafe`;
+  try { const j = await fetch(u).then(r => r.json()); assert.equal(j.results[0].name, 'Cafe'); assert.ok(!('secret' in j.results[0])); assert.equal((await fetch(u)).status, 429); } finally { srv.close(); srv.closeAllConnections(); }
+});
+
+test('friends are told how far out of the way a place is', async () => {
+  const n = 101, r = { coords: Array.from({ length: n }, (_, i) => [-100 - i / 100, 41]), cumD: Array.from({ length: n }, (_, i) => i * 839), dist: 83900 }, bad = async () => { throw new Error('down'); };
+  const m = await detourMin({ route: r }, -100.5, 41.15, bad); assert.ok(m > 40 && m < 60, String(m)); assert.equal(await detourMin({ route: r }, -100.5, 43, bad), null); assert.equal(await detourMin(null, -100.5, 41, bad), null);
+  const b = book(); await b.change({ do: 'add', who: 'Sam' }); const s = b.find(b.view().list[0].token); assert.equal(b.state(s, 0).limit, null); b.here({ ...fix, limit: 20 }); assert.equal(b.state(s, 0).limit, 20);
+});
+test('planned stops stay in when measuring a detour', () => {
+  const got = keepStops([{ id: 'a', d: 5, lon: 1, lat: 1 }, { id: 'b', d: 50, lon: 2, lat: 2 }, { id: 'c', d: 60, lon: 3, lat: 3, on: false }, { id: 'e', d: 70, lon: 4, lat: 4, done: true }], 10, 90, { id: 'n', d: 40, lon: 9, lat: 9 });
+  assert.deepEqual(got, [{ lon: 9, lat: 9 }, { lon: 2, lat: 2 }]);
 });

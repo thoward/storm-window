@@ -442,14 +442,14 @@ async function apiSearch(q) {
     if (local.length) return { results: local };
     // Second opinion for addresses and places; this service allows light use only.
     const n = await (await get('https://nominatim.openstreetmap.org/search?' + new URLSearchParams({ q: text, format: 'jsonv2', limit: '5', countrycodes: 'us,ca' }), { timeout: 8000 })).json();
-    return { results: n.map(x => ({ name: x.name || x.display_name.split(',').slice(0, 2).join(''), detail: x.display_name.split(', ').slice(1, 4).join(', '), lon: +x.lon, lat: +x.lat })) };
+    return { results: n.map(x => ({ name: x.name || x.display_name.split(',').slice(0, 2).join(''), detail: x.display_name.split(', ').slice(1, 4).join(', '), lon: +x.lon, lat: +x.lat, osm: x.osm_type ? x.osm_type[0].toUpperCase() + x.osm_id : null, food: /^(restaurant|cafe|fast_food|bar|pub|ice_cream|bakery|food_court|biergarten)$/.test(x.type ?? '') })) };
   }
   const town = f => ['city', 'state', 'county', 'district'].includes(f.properties.type) ? 0 : 1;
   const wantsTown = !/\d/.test(s.get('q'));
   if (wantsTown) j.features.sort((a, b) => town(a) - town(b));
   return { results: j.features.map(({ properties: p, geometry: g }) => {
     const street = [p.housenumber, p.street].filter(Boolean).join(' '), name = p.name ?? (street || p.city);
-    return { name, detail: [...new Set([street, p.city, p.state, p.countrycode !== 'US' && p.country])].filter(x => x && x !== name).join(', '), lon: g.coordinates[0], lat: g.coordinates[1] };
+    return { name, detail: [...new Set([street, p.city, p.state, p.countrycode !== 'US' && p.country])].filter(x => x && x !== name).join(', '), lon: g.coordinates[0], lat: g.coordinates[1], osm: p.osm_type && p.osm_id ? p.osm_type[0].toUpperCase() + p.osm_id : null, food: /^(restaurant|cafe|fast_food|bar|pub|ice_cream|bakery|food_court|biergarten)$/.test(p.osm_value ?? '') };
   }) };
 }
 
@@ -685,7 +685,7 @@ const STATIC = { '/lib/plan.js': 'lib/plan.js', '/vendor/maplibre-gl.mjs': 'node
 const SHARES = path.join(DATA, 'shares.json');
 const book = shares({ file: SHARES, load: JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')), save: async (f, d) => { await writeAtomic(f, d); await chmod(f, 0o600); }, townOf: townNear });
 const SHARE_PORT = +(process.env.SHARE_PORT ?? (PORT ? PORT + 3 : 0));
-export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear).listen(SHARE_PORT, '127.0.0.1');
+export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear, q => apiSearch(q), b => apiRoute(b)).listen(SHARE_PORT, '127.0.0.1');
 shareHttp.on('error', e => console.warn('Sharing is off:', e.message));
 const shareView = () => ({ ...book.view(), base: process.env.SHARE_URL ?? null });
 async function body(req) {

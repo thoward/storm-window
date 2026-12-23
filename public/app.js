@@ -745,9 +745,10 @@ const TABS = {
     const v = S.share, moving = S.nav && (S.gps?.speed ?? 0) > 2.5, to = S.shareTo && (S.shareTo === 'all' || v?.list.some(s => s.id === S.shareTo)) ? S.shareTo : v?.list.length === 1 ? v.list[0].id : 'all';
     if (!v) { box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; loadShares().then(() => S.share && renderTab()); return; }
     const who = id => v.list.find(s => s.id === id)?.who ?? '', till = s => s.until - now() > 40 * 86400 ? 'no end date' : `ends ${new Date(s.until * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+    const tipButtons = m => { if (m.status) return `<small>${m.status === 'added' ? '✅ Added to the trip' : 'Turned down (they aren\'t told)'}</small>`; const w = tipPlace(m).where; return w === 'near' ? `<span class="chips"><button data-tip="${m.id}">See detour</button><button data-no="${m.id}">No thanks</button></span>` : `<small>${w === 'away' ? 'Not on this route. Saved for later.' : 'Already passed on this route.'}</small>`; };
     const msgs = v.msgs.filter(m => to === 'all' || m.share === to).slice(-30);
     box.innerHTML = (v.list.length ? `<h3>Messages</h3>${v.list.length > 1 ? `<div class="chips">${[['all', 'Everyone'], ...v.list.map(s => [s.id, s.who])].map(([id, l]) => `<button data-to="${id}" aria-pressed="${to === id}">${esc(l)}</button>`).join('')}</div>` : ''}
-      <div class="msgs">${msgs.map(m => `<p class="${m.me ? 'mine' : ''}"><small>${esc(m.me ? `You to ${who(m.share)}` : who(m.share))} · ${clock(m.t, S.nav ? S.d : 0)}</small>${esc(m.text)}</p>`).join('') || '<p class="dim">Nothing yet.</p>'}</div>
+      <div class="msgs">${msgs.map(m => `<p class="${m.me ? 'mine' : ''}"><small>${esc(m.me ? `You to ${who(m.share)}` : who(m.share))} · ${clock(m.t, S.nav ? S.d : 0)}</small>${esc(m.text)}${m.tip ? tipButtons(m) : ''}</p>`).join('') || '<p class="dim">Nothing yet.</p>'}</div>
       <div class="chips">${['❤️', '👍', '😂', 'Thanks!', 'Driving, talk later', 'Stopped for a bit'].map(t => `<button data-say="${t}">${t}</button>`).join('')}</div>
       ${moving ? '<p class="dim">Typing comes back when you stop. The buttons above still work.</p>' : `<input id="sayText" maxlength="280" placeholder="Message ${to === 'all' ? 'everyone' : esc(who(to))}" aria-label="Message" value="${esc(S.sayDraft ?? '')}"><button class="wide" id="sayGo">Send</button>`}` : '<p>Send friends a link to follow your trip. They see your position, arrival time, weather and next stops by town, and can send you messages. They don\'t need an account, and can\'t change anything.</p>')
       + `<h3>Links</h3>${v.list.map(s => `<div class="row"><span class="grow"><b>${esc(s.who)}</b><small>${till(s)} · ${s.seen ? now() - s.seen < 60 ? 'watching now' : `last looked ${span(now() - s.seen)} ago` : 'not opened yet'}</small></span><button data-link="${s.id}">Send link</button><button data-stop="${s.id}" aria-label="Stop sharing with ${esc(s.who)}">Stop</button></div>`).join('') || ''}
@@ -759,6 +760,7 @@ const TABS = {
     const q = s => box.querySelector(s), all = (s, f) => box.querySelectorAll(s).forEach(f), put = (text, then) => act({ do: 'say', id: to, text }, then);
     all('[data-to]', b => b.onclick = () => { S.shareTo = b.dataset.to; renderTab(); }); all('[data-say]', b => b.onclick = () => put(b.dataset.say)); all('[data-link]', b => b.onclick = () => sendLink(v.list.find(s => s.id === b.dataset.link)));
     all('[data-stop]', b => b.onclick = () => { if (b.dataset.sure) act({ do: 'stop', id: b.dataset.stop }); else { b.dataset.sure = 1; b.textContent = 'Sure?'; } });
+    all('[data-tip]', b => b.onclick = () => { const x = tipPlace(v.msgs.find(m => m.id === +b.dataset.tip)); if (x.where === 'near') { loadHours([x.p]); openStop(x.p, x.p.min); } }); all('[data-no]', b => b.onclick = () => tipStatus(+b.dataset.no, 'no').then(() => renderTab()));
     if (q('#sayGo')) { q('#sayText').oninput = e => { S.sayDraft = e.target.value; }; q('#sayGo').onclick = () => S.sayDraft?.trim() && put(S.sayDraft, () => { S.sayDraft = ''; }); }
     if (q('#newLink')) { q('#newLink').onclick = () => act({ do: 'add', who: q('#newWho').value, hours: +q('#newFor').value }, () => sendLink(S.share.list.at(-1))); q('#myName').onchange = e => act({ do: 'set', name: e.target.value }); q('#hide').onchange = e => act({ do: 'set', hide: e.target.value === '1' }); }
     msgSeen = Math.max(msgSeen, v.msgs.at(-1)?.id ?? 0); localStorage.setItem('msgSeen', msgSeen);
@@ -973,16 +975,47 @@ async function tellFriends() {
   const g = S.gps, r = route(); if (!g || now() - g.t > 60) return loadShares();
   const w = S.plan && P.weatherAt(nearest(S.nav ? S.d : 0)?.wx, now()), x = S.plan?.sched, m = elevation(g.lon, g.lat), z = S.nav && S.plan?.storm, rough = S.nav && r && roughAhead();
   const next = S.nav && x ? active().filter(s => !s.at && s.d > S.d).sort((a, b) => a.d - b.d).slice(0, 4).map(s => ({ kind: s.kind ?? '', town: (s.town ?? townAt(s.d) ?? '').split(',')[0], at: x.eta(s.d) })) : [];
-  try { gotShares(await api('/api/here', { t: g.t, lon: g.lon, lat: g.lat, moving: (g.speed ?? 0) > 2.2, brg: car?.brg ?? g.heading, nav: S.nav, paused: !!S.trip?.paused, temp: w ? w.temp * 9 / 5 + 32 : null, wx: w?.label, icon: w?.icon, elev: m === null ? null : m * 3.28084, arrive: S.nav ? x?.arrive : null, left: S.nav && r ? r.dist - S.d : null, hazard: rough ? `${rough.text} ahead` : z ? `${stormName(z)} ahead` : '', sev: rough ? rough.level : z ? z.peak : 0, next }, 12e3)); } catch { /* no signal: friends see how old the last one is */ }
+  try { gotShares(await api('/api/here', { limit: S.set.detour, t: g.t, lon: g.lon, lat: g.lat, moving: (g.speed ?? 0) > 2.2, brg: car?.brg ?? g.heading, nav: S.nav, paused: !!S.trip?.paused, temp: w ? w.temp * 9 / 5 + 32 : null, wx: w?.label, icon: w?.icon, elev: m === null ? null : m * 3.28084, arrive: S.nav ? x?.arrive : null, left: S.nav && r ? r.dist - S.d : null, hazard: rough ? `${rough.text} ahead` : z ? `${stormName(z)} ahead` : '', sev: rough ? rough.level : z ? z.peak : 0, next }, 12e3)); } catch { /* no signal: friends see how old the last one is */ }
 }
 setInterval(tellFriends, 15e3); setTimeout(loadShares, 2500);
+// ---- places friends suggest ----
+const openTips = () => (S.share?.msgs ?? []).filter(m => m.tip && !m.status);
+/** A suggestion as a stop on this route, or why it can't be one yet. */
+function tipPlace(m) {
+  const r = route(), t = m.tip, who = S.share?.list.find(s => s.id === m.share)?.who ?? 'A friend'; if (!r) return { where: 'away' };
+  const j = P.project(r, [t.lon, t.lat]);
+  const p = { id: `tip-${m.id}`, kind: 'sight', type: 'tip', label: `Suggested by ${who}`, name: t.name, town: t.town || undefined, text: `${who} suggested this${t.note ? `: "${t.note}"` : '.'}`, lon: t.lon, lat: t.lat, osms: t.osm ? [t.osm] : [], min: t.food ? 45 : 20, score: 9, d: j.d, off: j.off };
+  return { p, where: j.off > 40e3 ? 'away' : j.d < (S.nav ? S.d : 0) + 500 ? 'passed' : 'near' };
+}
+const tipStatus = (id, status) => { const m = S.share?.msgs.find(m => m.id === id); if (m) m.status = status; return api('/api/shares', { do: 'tip', id, status }, 15e3).then(gotShares).catch(() => {}); };
+let tipAway = new Set(JSON.parse(localStorage.getItem('tipAway') ?? '[]')), tipBusy = false;
+const keepAway = () => localStorage.setItem('tipAway', JSON.stringify([...tipAway].slice(-200)));
+/** Suggestions for a later leg come up again once the route goes near them. */
+function wakeTips() { for (const m of openTips()) if (tipAway.has(m.id) && tipPlace(m).where === 'near') { tipAway.delete(m.id); keepAway(); msgQueue.push({ ...m, who: S.share.list.find(s => s.id === m.share)?.who ?? 'A friend' }); } }
+async function tellTip(m) {
+  let { p, where } = tipPlace(m); const at = m.tip.town ? ` near ${m.tip.town}` : '', talk = t => { if (S.set.readMsgs) say(t); };
+  if (where !== 'near') {
+    if (where === 'away') { tipAway.add(m.id); keepAway(); }
+    talk(`${m.who} suggests ${m.tip.name}${at}. ${where === 'away' ? 'It isn\'t on this route, so it\'s saved for later.' : 'You\'ve already passed it.'}`);
+    return ask(`💡 ${m.who}: ${m.tip.name}${at} · ${where === 'away' ? 'saved for a later leg' : 'already passed'}`, [['❤️', () => reply(m, '❤️')], ['Open', () => { S.shareTo = m.share; if (S.tab !== 'share') openTab('share'); }]], 20);
+  }
+  tipBusy = true;
+  try {
+    const [x] = await Promise.all([loadDetour(p), loadHours([p])]); ({ p, where } = tipPlace(m)); if (where !== 'near' || !S.plan) return;
+    const t = S.plan.sched.eta(p.d) + detourSec(p) / 2, shut = visitable(p, t) === false, extra = Math.max(1, Math.round(detourSec(p) / 60));
+    talk(`${m.who} suggests ${p.name}${at}. ${m.tip.note ? `${m.tip.note.replace(/[.!?]?$/, '.')} ` : ''}It adds about ${extra} minute${extra > 1 ? 's' : ''} of driving. ${shut ? 'It may be closed when you get there.' : ''}`);
+    ask(`💡 ${m.who}: ${p.name}${at} · +${x?.route ? '' : '~'}${span(extra * 60)} · ${clock(t, p.d)}${shut ? ' · may be closed' : ''}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => tipStatus(m.id, 'no')]], 45);
+  } finally { tipBusy = false; }
+}
 const pictures = t => /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(t) && !/^[\d\s#*]+$/.test(t);
 function floatUp(t) { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; for (let i = 0; i < 4; i++) { const e = document.createElement('span'); e.className = 'floaty'; e.textContent = t.slice(0, 12); e.style.left = `${12 + Math.random() * 70}%`; e.style.animationDelay = `${i * 0.15}s`; document.body.append(e); setTimeout(() => e.remove(), 3500); } }
 /** One message at a time, never over a turn that's coming up or another question on screen. */
 setInterval(() => {
-  if (!msgQueue.length || document.hidden) return; const step = S.nav && nextStep(), v = S.gps?.speed ?? 0;
+  if (S.share && S.plan) wakeTips();
+  if (!msgQueue.length || tipBusy || document.hidden || msgQueue[0].tip && !S.plan) return; const step = S.nav && nextStep(), v = S.gps?.speed ?? 0;
   if (step && v > 3 && step.d - S.d < v * 40 || !$('notice').hidden || window.speechSynthesis?.speaking) return;
   const m = msgQueue.shift(); if (S.tab === 'share') return renderTab();
+  if (m.tip) return void tellTip(m);
   const pic = pictures(m.text); if (pic) floatUp(m.text); if (S.set.readMsgs) say(pic ? `${m.who} sent you some love.` : `${m.who} says: ${m.text.slice(0, 200)}`);
   ask(`💬 ${m.who}: ${m.text}`, [['❤️', () => reply(m, '❤️')], ['👍', () => reply(m, '👍')], ['Open', () => { S.shareTo = m.share; if (S.tab !== 'share') openTab('share'); }]], 20);
 }, 3000);
@@ -1031,7 +1064,7 @@ async function loadDetour(p) {
   try {
     const pad = Math.max(12 * MI, p.off * 1.6), ai = Math.max(0, r.cumD.findLastIndex(d => d <= Math.max(S.nav ? S.d : 0, p.d - pad))), bi = Math.min(r.coords.length - 2, r.cumD.findIndex(d => d >= Math.min(r.dist, p.d + pad)) < 0 ? r.coords.length - 2 : r.cumD.findIndex(d => d >= Math.min(r.dist, p.d + pad)));
     const at = i => ({ lon: r.coords[i][0], lat: r.coords[i][1] }), brg = i => P.bearing(r.coords[i], r.coords[i + 1]);
-    const j = await api('/api/route', { from: at(ai), heading: brg(ai), to: at(bi + 1), mid: [{ lon: p.lon, lat: p.lat }, { ...at(bi), via: true, bearing: brg(bi), range: 60 }] }, 25e3);
+    const j = await api('/api/route', { from: at(ai), heading: brg(ai), to: at(bi + 1), mid: [...P.keepStops(active().filter(s => s.d > (S.nav ? S.d : 0)), r.cumD[ai], r.cumD[bi], p), { ...at(bi), via: true, bearing: brg(bi), range: 60 }] }, 25e3);
     const x = P.detourOf(r, j.routes[0], r.cumD[ai], r.cumD[bi + 1]); detours.set(p.id, { ...x, route: r.id });
   } catch (e) { detours.set(p.id, { sec: had?.sec, bad: true, at: now() }); }
   if (S.open?.p?.id === p.id) renderTab();
@@ -1071,10 +1104,11 @@ let sightAt = 0, sightTrying = false;
 async function watchSights() {
   if (!S.nav || !S.plan || S.trip.paused || !onRoute || !S.set.sights || sightTrying || document.hidden || !S.gps || S.gps.speed < 8 || now() - sightAt < 600) return;
   const step = nextStep(), v = S.gps.speed; if (step && step.d - S.d < v * 75) return; // not while a turn is coming up
+  const tips = openTips().map(tipPlace).filter(x => x.where === 'near').map(x => x.p).filter(p => p.d > S.d + v * 300 && p.d < S.d + v * 2100 && !sightTold.has(p.id));
   const near = S.sights.filter(p => fits(p) && rankOf(p) >= S.set.sights && p.d > S.d + v * 300 && p.d < S.d + v * 2100 && !sightTold.has(p.id) && !S.trip.stops.some(s => s.id === p.id)).sort((a, b) => rankOf(b) - rankOf(a)).slice(0, 4);
   sightTrying = true;
   try {
-    for (const p of near) {
+    for (const p of [...tips, ...near]) {
       if (visitable(p, S.plan.sched.eta(p.d) + guessDetour(p) / 2) === false) continue;
       const [x] = await Promise.all([loadDetour(p), about([p])]); if (!x?.route || x.route !== route()?.id || !S.nav) continue;
       if (x.sec > S.set.detour * 60) { tellSight(p, 'far'); continue; }
@@ -1084,7 +1118,7 @@ async function watchSights() {
       sightAt = now(); tellSight(p, 'told');
       const beside = besideStop(p), exit = x.step?.exits ? `exit ${x.step.exits.split(';')[0]}` : 'the turn', extra = Math.max(1, Math.round(x.sec / 60));
       say(`Possible stop: ${p.name}. ${firstLine(p)} ${beside ? `It's close to your stop at ${beside.name}. ` : ''}It adds about ${extra} minute${extra > 1 ? 's' : ''} of driving, and maybe ${spokenSpan(p.min * 60)} there. ${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}.`);
-      ask(`🔭 ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => tellSight(p, 'no')]], 60);
+      ask(`🔭 ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => { tellSight(p, 'no'); if (p.type === 'tip') tipStatus(+p.id.slice(4), 'no'); }]], 60);
       return;
     }
   } finally { sightTrying = false; }
@@ -1160,6 +1194,7 @@ function stopDetail(box, o) {
   if (rm) rm.onclick = () => { S.trip.stops = S.trip.stops.filter(s => s !== p); S.open = null; applyStops(); };
 }
 function addStop(p, min, why) {
+  if (String(p.id).startsWith('tip-')) tipStatus(+p.id.slice(4), 'added');
   S.trip.stops.push({ id: p.id, osms: p.osms, major: p.major, kind: p.kind, name: p.name, town: p.town, lon: p.lon, lat: p.lat, d: p.d, sec: min * 60, on: true, why, ...(p.kind === 'sight' && { checked: true, type: p.type, label: p.label, score: p.score, text: p.text, min: p.min, ao: p.ao, wiki: p.wiki, site: p.site, off: p.off }) });
   S.trip.stops.sort((a, b) => a.d - b.d);
 }

@@ -161,3 +161,4 @@ body:has(#radarTag:not([hidden])) { --tag: 40px; }
 .msgs { display: flex; flex-direction: column; gap: 6px; max-height: 34dvh; overflow-y: auto; } .msgs p { margin: 0; padding: 6px 12px; border-radius: 14px; background: var(--btn); max-width: 84%; align-self: flex-start; overflow-wrap: anywhere; } .msgs .mine { align-self: flex-end; } .msgs small { display: block; font-size: 12px; color: var(--dim); }
 #sayText { width: 100%; } #bMenu.dot::after { content: ''; position: absolute; width: 12px; height: 12px; border-radius: 50%; background: var(--s3); margin: -14px 0 0 2px; }
 .floaty { position: fixed; z-index: 8; bottom: 25%; font-size: 48px; pointer-events: none; animation: floaty 2.6s ease-out forwards; } @keyframes floaty { to { transform: translateY(-55vh) rotate(10deg); opacity: 0; } }
+.msgs .chips { display: flex; margin: 6px 0 2px; } .msgs .chips button { background: var(--bg); }

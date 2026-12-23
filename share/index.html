@@ -1,10 +1,15 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex">
-<title>Road trip, live</title><link rel="stylesheet" href="/maplibre-gl.css"><link rel="stylesheet" href="/view.css"></head>
+<title>Road trip, live</title><link rel="stylesheet" href="/maplibre-gl.css"><link rel="stylesheet" href="/view.css?4"></head>
 <body><div id="map"></div><div id="fly" aria-hidden="true"></div>
 <header><b id="who">Finding them…</b><span id="where"></span><span id="hazard" hidden></span></header>
 <button id="center" type="button" aria-label="Center on the car">◎</button>
 <footer><div id="facts"></div><div id="stops"></div>
-<section id="chat"><div id="msgs" aria-live="polite"></div><div id="emoji"></div>
-<form id="say"><input id="text" maxlength="280" placeholder="Send a message" aria-label="Message" autocomplete="off"><button type="submit">Send</button></form><small id="note"></small></section></footer>
-<script type="module" src="/view.js"></script></body></html>
+<section id="chat"><div id="msgs" aria-live="polite"></div><div id="emoji"></div><button id="suggest" type="button">💡 Suggest a stop</button>
+<form id="say"><input id="text" maxlength="280" placeholder="Send a message" aria-label="Message" autocomplete="off"><button type="submit">Send</button></form><small id="note"></small></section>
+<section id="tip" hidden><div class="top"><b>Suggest a stop</b><button id="tipX" type="button" aria-label="Close">✕</button></div>
+<form id="find"><input id="q" maxlength="100" placeholder="Restaurant, sight or address" aria-label="Search for a place" autocomplete="off" enterkeyhint="search"><button type="submit">Search</button></form>
+<small id="tipNote">Search, or tap a spot on the map.</small><div id="found"></div>
+<form id="pick" hidden><input id="pName" maxlength="80" placeholder="What's here?" aria-label="Name of the place" autocomplete="off"><small id="pOff"></small><input id="pNote" maxlength="280" placeholder="Why it's worth it (optional)" aria-label="Note" autocomplete="off"><button type="submit" id="pSend">Send suggestion</button></form>
+<div id="sure" role="alert" hidden><p id="sureText"></p><button id="sureYes" type="button">Send anyway</button><button id="sureNo" type="button">Go back</button></div></section></footer>
+<script type="module" src="/view.js?4"></script></body></html>
