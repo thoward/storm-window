@@ -8,7 +8,7 @@ You choose where StormWindow runs for each trip: a laptop in the car, or Cloudfl
 
 Decided:
 - Both modes stay. Neither replaces the other.
-- Cloudflare would be the main one in a failover setup, with the laptop as the backup.
+- The backends are peers that stay in sync. Cloudflare is preferred when both are available; either can carry on alone.
 - The phone reads the car's OBD-II adapter itself, because the laptop isn't always along.
 - Photo reading must not add a paid AI service without asking first.
 
@@ -77,22 +77,32 @@ These are recommendations, not decisions.
 - R2 for fuel photos and larger saved data; the Workers cache for map tiles.
 - Check current limits, prices and docs before settling on these.
 
-**Sign-in.** Cloudflare Access in front of everything except `/s/*` is the least work, since there is one user. Check that it behaves with the service worker, with an expired session mid-drive, and later with an Android app.
+**Sign-in.** One token per device, checked by both backends (see Peers and switching). Cloudflare Access is less work if only one address is ever used, but its cookie sign-in is a poor fit for calls between addresses.
 
 **Reading photos.** Options, to be tested on real pump photos: Android's on-device text recognition (needs the Android app), or a text reader that runs in the browser. `parsePump` and `parseOdo` in `lib/fuel.js` take plain text lines, so any reader can feed them. Typing the numbers always works.
 
 **Outside services.** Requests would come from Cloudflare's shared addresses. The free routing, weather and map services may limit or refuse those, so test each one early. Keep the OSRM spacing of one request a second.
 
-## Failover
+## Peers and switching
 
-Order: Cloudflare, then the laptop if it's along, then the phone's own saved copy.
+The user's idea (2026-12-23): list several backend addresses in the profile, prefer Cloudflare, keep all of them in sync, and switch when one drops. Inspired by how Tailscale clients keep checking their DERP relays. The design below builds on it and isn't built yet.
 
-Hard parts:
-1. **Two addresses are two apps to a browser.** Saved data, permissions and offline files aren't shared between them. An Android app avoids this. A web page would have to call the other address across sites, with sign-in for both.
-2. **Sync.** Today, saving a trip replaces the whole thing, last write wins. If a stop is added on the laptop while Cloudflare is out of reach, neither copy may silently erase the other. Start with a version number on each trip and a "which one do you want?" question when both changed. Merge automatically later if that proves annoying.
-3. **The laptop has no internet in a dead zone either.** It must copy the trip, forecasts and map from Cloudflare while there is signal.
-4. **Flapping.** Weak signal comes and goes. Switch only after several failures, and wait before switching back.
-5. **Don't act twice.** Friends' messages and fuel entries need stable ids so a retry can't duplicate them. Fuel entries already have them.
+**The page stays put; only its backend changes.** The app opens from one home address (the Cloudflare one) and its service worker keeps it opening without signal. It calls whichever backend is best, across origins (CORS). Reloading the tab at another address is the last resort: each address has separate saved data and permissions, and a reload interrupts navigation.
+
+**The phone is a peer too.** It keeps its own copy and its own list of changes. Edits are saved on the phone first, then sent to any reachable backend. It can carry changes between the laptop and Cloudflare when those two can't reach each other.
+
+**Choosing a backend**
+- Check every backend regularly with a small `/api/health` request.
+- Reachable isn't enough. In a dead zone the laptop may answer but have no internet. Health should report whether it has internet, how old its forecasts are, and the last change it has.
+- Use the preferred one when it's healthy. Leave it after several failures, and go back only after it has been steady for a while, so weak signal doesn't cause constant switching.
+- With none available: "waiting to connect". Keep navigating from the phone's copy, show how old the forecast is, and keep trying.
+
+**To work out**
+- **CORS:** each backend allows only the app's own address, never `*`. Map tiles, fonts and photos need the chosen backend's address too, not just `/api`.
+- **Browser permission:** Chrome may ask before a public site can reach a private-network address, and may count Tailscale's. Test this first, on the phone; the design depends on it.
+- **Sign-in:** cookies are awkward across addresses. A token per device, sent with each request, works the same on both. The laptop then needs to check it too.
+- **Same version of the app:** health should report the API version, so an old laptop copy isn't given requests it doesn't understand.
+- **Retries** must not act twice, so every change needs a stable id. Fuel entries already have one.
 
 ## Storage and sync format
 
@@ -108,7 +118,7 @@ Recommended, not built. Today everything is loose JSON files, each rewritten who
 - **Photos** stay as files (R2 on Cloudflare). They never change once saved, so sync copies whichever ids are missing.
 - **Never synced:** road report keys, and saved copies of public data. Friends' link tokens do sync, over an authenticated connection only.
 
-**Which side is in charge?** One side is "active" for a trip: the phone sends changes there and the other follows. But both must accept changes, because in a dead zone the laptop can't ask permission to take over. The active side is a preference, and the change list is what keeps data safe.
+**Which side is in charge?** None. The laptop, Cloudflare and the phone are peers: all accept changes and all use the same change list. Preferring Cloudflare only decides which one the phone talks to first.
 
 The laptop should start each sync, since Cloudflare can't reach into the tailnet.
 
@@ -120,8 +130,10 @@ Do the move to SQLite as part of step 1, with a one-time import that leaves the 
 2. **Cloudflare version with sign-in.** Done when: a full trip can be planned and rehearsed (`?sim=70`) on it, signed-out visitors get nothing but friends' links, and each outside service has been tried from a deployed Worker.
 3. **Save for offline on the phone:** map, route, stops, forecast. Done when: a rehearsed drive works in airplane mode after loading once.
 4. **Move data across:** export and import of trips, saved trips and fuel log, in both directions. This makes choosing per trip practical.
-5. **Sync** between the two.
-6. **Automatic failover,** probably with the Android app.
+5. **Sync** between the peers, the phone included.
+6. **Backend list and automatic switching.** Done when: a rehearsed drive keeps going while each backend is stopped and restarted in turn, and an edit made while both are down reaches both.
+
+Before step 2, spend an hour on a test page: can a public HTTPS page on the phone call the laptop's Tailscale address? If not, switching needs the Android app or a tab reload.
 
 Steps 1–4 are the useful minimum for choosing a mode per trip.
 
@@ -129,7 +141,6 @@ Steps 1–4 are the useful minimum for choosing a mode per trip.
 
 - **Can the phone reach the laptop over Tailscale when mobile data is fully lost?** Failover to the laptop depends on it. Test: phone hotspot on, turn mobile data off for a minute, reload the app.
 - What domain? Probably `thoward37.me`; confirm the spelling and that it's on Cloudflare.
-- Is Cloudflare Access fine, or is another sign-in preferred?
 - How long should location history and fuel photos be kept on Cloudflare?
 
 ## Other planned work
