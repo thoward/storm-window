@@ -53,3 +53,5 @@ test('planned stops stay in when measuring a detour', () => {
   const got = keepStops([{ id: 'a', d: 5, lon: 1, lat: 1 }, { id: 'b', d: 50, lon: 2, lat: 2 }, { id: 'c', d: 60, lon: 3, lat: 3, on: false }, { id: 'e', d: 70, lon: 4, lat: 4, done: true }], 10, 90, { id: 'n', d: 40, lon: 9, lat: 9 });
   assert.deepEqual(got, [{ lon: 9, lat: 9 }, { lon: 2, lat: 2 }]);
 });
+
+test('a link can be renamed, but not to nothing', async () => { const b = book(); await b.change({ do: 'add', who: '' }); const id = b.view().list[0].id; assert.equal(b.view().list[0].who, 'Friend'); await b.change({ do: 'rename', id, who: ' Sam ' }); await b.change({ do: 'rename', id, who: '  ' }); assert.equal(b.view().list[0].who.trim(), 'Sam'); });
