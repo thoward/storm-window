@@ -15,6 +15,7 @@ Data: OSRM (routes), Valhalla (speed limits), Open-Meteo (forecast), NOAA/NWS (a
 ## Driving screen notes
 - **Routing:** Valhalla (FOSSGIS) picks the roads. Trips over about 750 km get their corridor from OSRM, then Valhalla redoes them in sections. OSRM alone is the fallback; it lacks some newer highways.
 - **Menu (☰):** need gas, a break or food; pause; radar and voice; Ahead, Stops, Routes, Setup, End trip.
+- **Split screen:** windows under 600 px wide and 560 px tall get a compact layout (end of `style.css`): turn, hazard, speed, arrival, next stop.
 - **Pause** stops directions and rerouting. It resumes with a tap on the banner, or by itself after 20 seconds back on the route.
 - **Wyoming I-80 report:** read from wyoroad.info by `lib/wydot.js`, laid along the route by `placeReport`. Rough sections show on the card and are spoken only when under 3 hours away.
 - **Utah and Idaho road reports:** official feeds read by `lib/roads511.js` and laid along the route by `place511`. Each needs a free key, entered in Setup and kept in `data/keys.json`. The states' websites ask automated tools to stay off their list pages, so only the feeds are used.

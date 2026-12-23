@@ -340,7 +340,7 @@ function radarTick() {
 setInterval(radarTick, 4000);
 
 // ---- camera ----
-const land = () => innerWidth > innerHeight && innerHeight <= 560;
+const land = () => innerWidth > innerHeight && innerHeight <= 560 && innerWidth >= 600; // narrower is split screen, not a turned phone
 /** Keep the car low in the visible part of the map, between the banner and the dock. */
 function drivePad() {
   if (land()) return { top: innerHeight * 0.35, bottom: 0, left: 0, right: innerWidth * 0.54 };
@@ -559,7 +559,7 @@ function renderButtons() {
   $('bGo').textContent = 'Start'; $('bGo').disabled = !route();
   $('bRange').textContent = S.range === Infinity ? 'Trip' : `${S.range} h`;
   $('bView').className = S.nav && S.view !== 'drive' ? 'on' : '';
-  document.body.classList.toggle('nav', S.nav);
+  document.body.classList.toggle('nav', S.nav); document.body.classList.toggle('look', S.scrub !== null);
   document.querySelectorAll('[data-tab]').forEach(b => { b.setAttribute('aria-expanded', S.tab === b.dataset.tab); });
   $('tabs').hidden = S.nav;
   if (!$('menu').hidden) renderMenu();

@@ -72,7 +72,7 @@ input[type=checkbox] { width: 26px; min-height: 26px; } input[type=search] { wid
 .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: var(--dock); }
 #credit { position: fixed; z-index: 1; left: calc(8px + var(--safeL)); bottom: calc(var(--dock) + 3px); font-size: 10px; line-height: 1.2; color: var(--ink); opacity: .75; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); pointer-events: none; }
 
-@media (orientation: landscape) and (max-height: 560px) {
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) {
   #top { right: auto; width: min(44vw, 430px); }
   #dock { left: 46vw; border-left: 1px solid var(--line); border-radius: 16px 0 0 0; }
   #sheet { left: auto; right: 0; width: 54vw; max-height: calc(100dvh - 200px); }
@@ -102,7 +102,7 @@ button.wxm { min-height: 30px; }
 #speed .now { display: flex; flex-direction: column-reverse; justify-content: center; } #speed .now small { color: var(--dim); }
 #speed.warn .now { background: #ffd23f; color: #1b1400; } #speed.bad .now { background: var(--s3); color: #fff; } #speed.warn small, #speed.bad small { color: inherit !important; }
 #here { background: var(--panel); padding: 3px 8px; font-size: 16px; font-weight: 650; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 8px; } #here[hidden], #here span:empty { display: none; } #elev { color: var(--dim); } #temp.icy { color: #1769d1; } [data-theme=dark] #temp.icy { color: #7db8ff; }
-@media (orientation: landscape) and (max-height: 560px) { #gauge { flex-direction: row; align-items: stretch; bottom: calc(20px + var(--tag, 0px) + var(--safeB)); } }
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) { #gauge { flex-direction: row; align-items: stretch; bottom: calc(20px + var(--tag, 0px) + var(--safeB)); } }
 
 #banner.paused { background: #7a4b00; cursor: pointer; } #banner.paused #arrow { display: none; }
 #notice button { margin: 6px 0 2px 10px; background: #ffe9b3; color: #3b2a00; min-height: 42px; }
@@ -114,14 +114,14 @@ body.nav #strip { height: 56px; } body.nav #btext { font-size: 18px; } body.nav 
 .tiles { display: flex; gap: 8px; margin-bottom: 8px; } .tiles button { flex: 1 1 0; min-width: 0; min-height: 76px; padding: 6px 4px; font-size: 16px; line-height: 1.2; }
 .tiles i { display: block; font-style: normal; font-size: 26px; } .tiles [aria-pressed=false] { opacity: .6; } .tiles.small button { min-height: 48px; font-size: 14px; } .tiles.small i { display: none; }
 .big { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 72px; margin-top: 8px; text-align: left; } .big i { font-style: normal; font-size: 26px; } .big span { flex: 1; min-width: 0; } .big small { display: block; font-weight: 400; color: var(--dim); } .big em { font-style: normal; font-size: 22px; white-space: nowrap; }
-@media (orientation: landscape) and (max-height: 560px) { #menu { left: auto; width: 53vw; bottom: 8px; } .tiles button { min-height: 60px; } }
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) { #menu { left: auto; width: 53vw; bottom: 8px; } .tiles button { min-height: 60px; } }
 #eta b { white-space: nowrap; font-size: 18px; } #eta span { align-self: center; }
 #near .own { box-shadow: inset 0 0 0 2px var(--go); }
-@media (orientation: landscape) and (max-height: 560px) { #sheet { bottom: 0; max-height: calc(100dvh - 60px); } }
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) { #sheet { bottom: 0; max-height: calc(100dvh - 60px); } }
 #wind { display: flex; align-items: center; gap: 8px; background: var(--panel); padding: 4px 10px 4px 7px; } #gauge #wind { text-align: left; }
 #wind svg { width: 26px; height: 26px; fill: currentColor; flex: none; } #wind b, #wind small { display: block; line-height: 1.2; } #wind b { font-size: 16px; } #wind small { font-size: 13px; color: var(--dim); } #wind small:empty { display: none; }
 #wind.w1 { background: #ffd23f; color: #1b1400; } #wind.w2 { background: var(--s3); color: #fff; } #wind.w1 small, #wind.w2 small { color: inherit; }
-@media (orientation: landscape) and (max-height: 560px) { #here { flex-direction: column; gap: 0 !important; font-size: 14px !important; } }
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) { #here { flex-direction: column; gap: 0 !important; font-size: 14px !important; } }
 body:has(#radarTag:not([hidden])) { --tag: 40px; }
 .fresh { width: 100%; min-height: 44px; background: none; padding: 4px; font-size: 14px; font-weight: 400; color: var(--dim); display: flex; justify-content: space-between; gap: 8px; align-items: center; text-align: left; } .fresh u { white-space: nowrap; }
 .src { padding: 10px 0; border-bottom: 1px solid var(--line); } .src b, .src em, .src small { display: block; } .src em { font-style: normal; font-size: 15px; } .src small { color: var(--dim); } .src a { color: inherit; }
@@ -129,3 +129,32 @@ body:has(#radarTag:not([hidden])) { --tag: 40px; }
 #at { width: 100%; font-size: 18px; color: var(--ink); color-scheme: light; } [data-theme=dark] #at { color-scheme: dark; }
 .dwell button:disabled { opacity: .35; }
 #sheet a { color: #1558b0; } [data-theme=dark] #sheet a { color: #8cc4ff; }
+
+/* Split screen: a short, narrow window. Driving keeps the turn, the hazard, speed, arrival and next stop. */
+@media (max-height: 560px) and (max-width: 599.98px) {
+  #top { top: calc(4px + var(--safeT)); left: 4px; right: 4px; gap: 4px; grid-template-columns: minmax(0, 1fr); }
+  #where { min-height: 40px; padding: 4px 12px; } #where small { display: inline; margin-left: 8px; }
+  #card { padding: 3px 10px; gap: 8px; min-height: 34px; border-left-width: 6px; border-radius: 10px; } #card .ic { font-size: 19px; }
+  #card > span:last-child { min-width: 0; } #card b, body.nav #card b { font-size: 15px; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  body:not(.look) #card span span, body:not(.look) #card.s0 { display: none; }
+  #notice { padding: 4px 10px; font-size: 15px; max-height: 40dvh; overflow-y: auto; }
+  #top:has(#notice:not([hidden])) #card:not(.s3, .s4) { display: none; }
+  #banner { padding: 5px 10px; gap: 10px; border-radius: 12px; min-height: 48px; } #arrow { width: 36px; height: 36px; }
+  #banner > div { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+  #bdist { font-size: 25px; white-space: nowrap; } #lanes { font-size: 19px; margin-left: auto; } #lanes:empty { display: none; }
+  #btext, body.nav #btext { font-size: 16px; line-height: 1.2; flex: 1 1 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  #radarTag { display: none; } body:has(#radarTag:not([hidden])) { --tag: 0px; }
+  #gauge { bottom: calc(var(--dock) + 16px); left: 4px; gap: 4px; } #speed b { font-size: 24px; } #speed span { min-width: 46px; padding: 2px 6px; }
+  #gauge #here { padding: 1px 7px; font-size: 14px; } #elev, #wind:not(.w1, .w2) { display: none; } #here:has(#temp:empty) { display: none; }
+  #wind { padding: 2px 8px 2px 5px; } #wind svg { width: 20px; height: 20px; }
+  #side { right: 4px; bottom: calc(var(--dock) + 8px); gap: 4px; } body.nav #bView:not(.on) { display: none; }
+  #dock { padding: 4px 6px calc(4px + var(--safeB)); } #strip { height: 44px; } #stripRow { margin: 3px 0; } #stripRow button { min-height: 44px; } #tabs button { min-height: 44px; }
+  body.nav #dock { display: flex; align-items: center; gap: 8px; padding-right: 58px; min-height: 54px; } body.nav #stripRow { display: none; }
+  body.nav #bMenu { position: fixed; right: 4px; bottom: calc(3px + var(--safeB)); z-index: 5; } body.nav #side { z-index: 5; }
+  body.nav #eta { display: block; flex: none; max-width: 48%; line-height: 1.2; } body.nav #eta b, body.nav #eta span { display: block; text-align: left; } body.nav #eta b { font-size: 17px; } body.nav #eta span { font-size: 14px; }
+  body.nav #near { flex: 1; min-width: 0; margin: 0; gap: 4px; } #near button { padding: 4px 8px; font-size: 14px; gap: 4px; } #near b { font-size: 16px; } #near [data-n="1"] { display: none; }
+  #near:has([data-n=w]) button { flex-direction: column; gap: 0; align-items: flex-start; line-height: 1.15; } #near button span { max-width: 100%; }
+  #menu { left: 4px; right: 4px; bottom: calc(var(--dock) + 4px); max-height: calc(100dvh - var(--dock) - 12px); overflow-y: auto; padding: 8px 8px 2px; }
+  .tiles { gap: 6px; margin-bottom: 6px; } .tiles button { min-height: 54px; font-size: 14px; } .tiles i { font-size: 20px; } .tiles.small button { min-height: 44px; font-size: 13px; padding: 4px 2px; }
+  #sheet { bottom: 0; z-index: 7; max-height: calc(100dvh - 12px); padding: 0 12px 12px; border-radius: 14px 14px 0 0; } body.nav #sheet { max-height: calc(100dvh - var(--ban, 48px) - 10px); } #sheetHead { padding: 4px 0; } h2 { font-size: 18px; }
+}
