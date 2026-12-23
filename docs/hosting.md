@@ -36,7 +36,7 @@ Update this table with what's learned once Cloudflare works.
 
 ### Already portable
 
-`lib/plan.js`, `lib/outlook.js`, `lib/fuel.js`, `lib/sights.js`, `lib/roads511.js` and `lib/wydot.js` don't import anything from Node. The first three already run in the browser too.
+`lib/plan.js`, `lib/outlook.js`, `lib/fuel.js`, `lib/sights.js` and `lib/wydot.js` don't import anything from Node. `lib/roads511.js` doesn't either, but it uses `lib/geo.js`, which does (see the next table). The first three already run in the browser too.
 
 ### Tied to the laptop
 
