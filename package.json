@@ -1,0 +1,16 @@
+{
+  "name": "stormwindow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Road-trip navigation that shows the weather you will meet when you get there",
+  "scripts": {
+    "start": "./start.sh",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@mapbox/vector-tile": "^3.0.0",
+    "maplibre-gl": "^6.23.1",
+    "pbf": "^5.2.1"
+  }
+}

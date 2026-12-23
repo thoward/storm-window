@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>StormWindow</title>
+<meta name="theme-color" content="#10171f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/vendor/maplibre-gl.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<header id="top">
+  <div id="banner" hidden>
+    <svg id="arrow" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 38 22h-9v21h-10V22h-9z"/></svg>
+    <div><div id="bdist"></div><div id="btext"></div><div id="lanes"></div></div>
+  </div>
+  <button id="where" type="button"></button>
+  <button id="card" type="button" hidden></button>
+  <div id="notice" role="status" hidden></div>
+</header>
+
+<nav id="side">
+  <button id="bView" type="button" aria-label="Recenter map">◎</button>
+  <button id="bMenu" type="button" aria-label="Menu" aria-expanded="false">☰</button>
+</nav>
+<div id="credit">© OpenMapTiles © OpenStreetMap</div>
+<div id="radarTag" hidden></div>
+<div id="gauge" hidden>
+  <div id="speed" hidden><span class="lim"><small>LIMIT</small><b id="sLimit"></b></span><span class="now"><b id="sNow"></b><small id="sTag"></small></span></div>
+  <div id="wind" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 19 13h-4.500v9h-5v-9H5z"/></svg><span><b></b><small></small></span></div>
+  <div id="here" hidden><span id="temp"></span><span id="elev"></span></div>
+</div>
+
+<footer id="dock">
+  <div id="eta"></div>
+  <div id="near" hidden></div>
+  <div id="stripRow">
+    <button id="bPlay" type="button" aria-label="Play the trip forward">▶</button>
+    <canvas id="strip" role="slider" aria-label="Time along the trip" tabindex="0"></canvas>
+    <button id="bRange" type="button" aria-label="Change time range">12 h</button>
+  </div>
+  <div id="tabs">
+    <button id="bGo" type="button">Start</button>
+    <button data-tab="ahead" type="button">Ahead</button>
+    <button data-tab="stops" type="button">Stops</button>
+    <button data-tab="depart" type="button">Leave</button>
+    <button data-tab="routes" type="button">Routes</button>
+    <button data-tab="settings" type="button">Setup</button>
+  </div>
+</footer>
+
+<section id="menu" aria-label="Menu" hidden></section>
+<section id="sheet" hidden>
+  <div id="sheetHead"><h2 id="sheetTitle"></h2><button id="sheetClose" type="button" aria-label="Close">✕</button></div>
+  <div id="sheetBody"></div>
+</section>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

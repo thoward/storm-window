@@ -1,0 +1,25 @@
+# StormWindow
+
+Road-trip navigation that shows the weather you will meet when you get there.
+
+- Start: `./start.sh` (needs Node 22+ and Tailscale). It prints the address for your phone.
+- Rehearse a drive: `http://localhost:8787/?sim=70&at=215` drives the saved trip at 70 mph from mile 215.
+- Tests: `npm test`
+
+`lib/plan.js` holds the arrival-time, risk and waiting maths. `server.js` fetches data and caches map tiles in `data/`. `public/` is the phone app.
+
+Stops: official rest areas come from `lib/stops.json` (US DOT; refresh with `node tools/fetch-stops.mjs`). Truck stops are read from the map tiles along your route and remembered in `data/`. Fuel and sleep habits are `HABITS` in `lib/plan.js`.
+
+Data: OSRM (routes), Valhalla (speed limits), Open-Meteo (forecast), NOAA/NWS (alerts), Iowa State Mesonet (NEXRAD and HRRR radar), OpenStreetMap via OpenFreeMap, Photon and Nominatim (map, search), GeoNames (town names). Your location and route are sent to these services to get answers.
+
+## Driving screen notes
+- **Routing:** Valhalla (FOSSGIS) picks the roads. Trips over about 750 km get their corridor from OSRM, then Valhalla redoes them in sections. OSRM alone is the fallback; it lacks some newer highways.
+- **Menu (☰):** need gas, a break or food; pause; radar and voice; Ahead, Stops, Routes, Setup, End trip.
+- **Pause** stops directions and rerouting. It resumes with a tap on the banner, or by itself after 20 seconds back on the route.
+- **Wyoming I-80 report:** read from wyoroad.info by `lib/wydot.js`, laid along the route by `placeReport`. Rough sections show on the card and are spoken only when under 3 hours away.
+- **Utah and Idaho road reports:** official feeds read by `lib/roads511.js` and laid along the route by `place511`. Each needs a free key, entered in Setup and kept in `data/keys.json`. The states' websites ask automated tools to stay off their list pages, so only the feeds are used.
+- **Stops:** 3+ minutes stopped at a truck stop counts as a fill-up; 2.5+ hours stopped anywhere counts as sleep. 25+ minutes stopped next to a place to eat counts as a meal (due every 4–6 hours of driving).
+- **Road work** comes from open WZDx feeds: IA, MO, KS, SD, ID, WA. Other states need a key or publish nothing.
+- **Rehearse:** open `/?sim=70&at=240` (mph, starting mile).
+- **Wind:** measured at the nearest airport or roadside station (within 30 mi, under 80 min old, via aviationweather.gov), otherwise the forecast. If the forecast is worse, that shows instead. Yellow from 25 mph of sideways gust, red from 40.
+- **Opening hours** come from OpenStreetMap (via Nominatim, cached 14 days) and are judged at arrival, in local time, counting earlier stops. Known-closed places are never suggested. Big truck stop chains are assumed open 24 hours; other places without hours aren't suggested between 9 PM and 6 AM. Holiday hours aren't known.
