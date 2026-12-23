@@ -12,6 +12,7 @@ import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIO
 import { bearing, haversine, pointAt, project } from './lib/plan.js';
 import { parseReport } from './lib/wydot.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
+import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
 
 const gzip = promisify(gz), ROOT = import.meta.dirname;
 const PORT = +(process.env.PORT ?? 8787), DATA = process.env.STORMWINDOW_DATA ?? path.join(ROOT, 'data');
@@ -501,6 +502,73 @@ async function apiNearby(b) {
   return { places: out, failed, total: list.length };
 }
 
+// ---- interesting places: looked up one half-degree square at a time, nearest first, and kept for a month ----
+const SIGHTS = path.join(DATA, 'sights-5.json'), sightCells = new Map(JSON.parse(await readFile(SIGHTS, 'utf8').catch(() => '[]'))), sightBad = new Map();
+let sightQueue = [], sightBusy = 0;
+const wiki = async (host, q) => (await get(`https://${host}/w/api.php?${new URLSearchParams({ format: 'json', formatversion: '2', ...q })}`, { timeout: 20000 })).json();
+const form = q => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/sparql-results+json, application/json' }, body: new URLSearchParams(q), timeout: 45000 });
+let wikiRest = 0; // when Wikipedia or Wikidata says slow down, do without their extras for a while
+async function extra(host, q) {
+  if (now() < wikiRest) return null;
+  try { await sleep(1000); return await wiki(host, q); } catch (e) { wikiRest = now() + (e.upstream === 429 ? 300 : 60); console.warn('sights extras:', e.message.slice(0, 60)); return null; }
+}
+/** Merge what we have for a square, then add how well known each place is. */
+async function describe(osm, wd) {
+  const list = merge(osm, wd, haversine), known = list.filter(p => p.wd && !p.known);
+  for (let i = 0; i < known.length; i += 50) {
+    const part = known.slice(i, i + 50), j = await extra('www.wikidata.org', { action: 'wbgetentities', ids: part.map(p => p.wd).join('|'), props: 'sitelinks|descriptions', languages: 'en' });
+    for (const p of part) { const e = j?.entities?.[p.wd]; if (!e) continue; p.links = Object.keys(e.sitelinks ?? {}).filter(k => k.endsWith('wiki') && k !== 'commonswiki' && k !== 'cebwiki').length; p.wiki = e.sitelinks?.enwiki?.title; p.text ??= e.descriptions?.en?.value; }
+  }
+  return list.map(({ wd, known, ...p }) => ({ ...p, min: visitTime(p), score: score(p), town: townNear(p.lon, p.lat) })).filter(p => p.score >= 0.5);
+}
+/** A few lines from Wikipedia for the places asked about, kept with the place. */
+async function apiAbout(b) {
+  const want = new Set((Array.isArray(b.ids) ? b.ids : []).slice(0, 20)), found = new Map(); let changed = false;
+  for (const c of sightCells.values()) for (const p of c.list) if (want.has(p.id) && p.wiki) (found.get(p.wiki) ?? found.set(p.wiki, []).get(p.wiki)).push(p);
+  const need = [...found].filter(([, l]) => !l[0].long).map(([t]) => t);
+  if (need.length) {
+    const j = await extra('en.wikipedia.org', { action: 'query', prop: 'extracts', exintro: '1', explaintext: '1', exsentences: '3', exlimit: '20', redirects: '1', titles: need.join('|') });
+    const to = new Map([...(j?.query?.normalized ?? []), ...(j?.query?.redirects ?? [])].map(x => [x.from, x.to])), pages = new Map((j?.query?.pages ?? []).map(x => [x.title, x.extract]));
+    for (const w of need) { let t = w; for (let k = 0; k < 3 && to.has(t); k++) t = to.get(t); const x = pages.get(t)?.replace(/\s*\([^()]*\)/g, '').replace(/\s+/g, ' ').trim(); if (x) for (const p of found.get(w)) { p.text = x.slice(0, 600); p.long = true; p.min = visitTime(p); p.score = score(p); changed = true; } }
+  }
+  if (changed) await writeAtomic(SIGHTS, JSON.stringify([...sightCells]));
+  return { places: Object.fromEntries([...found.values()].flat().filter(p => p.long).map(p => [p.id, { text: p.text, min: p.min, score: p.score, long: true }])) };
+}
+const sightDone = k => { const c = sightCells.get(k); return c?.full && now() - c.at < 30 * 86400; };
+/** Wikidata is quick and has the best places, so every square gets that first. OpenStreetMap's query server is often busy, so it fills in after. */
+async function sightWork() {
+  sightBusy++; let slow = 2000;
+  try {
+    while (sightQueue.length) {
+      const first = sightQueue.findIndex(k => !sightCells.has(k)), [key] = sightQueue.splice(Math.max(0, first), 1); if (sightDone(key)) continue;
+      const box = boxOf(key);
+      try {
+        if (first >= 0) {
+          const wd = (await (await get('https://query.wikidata.org/sparql', form({ query: wikidataQuery(box) }))).json()).results.bindings;
+          sightCells.set(key, { at: now(), wd, list: await describe([], wd) }); sightQueue.push(key);
+        } else {
+          const j = await (await get('https://overpass-api.de/api/interpreter', form({ data: osmQuery(box) }))).json(); if (/error|timed out/i.test(j.remark ?? '')) throw new Error(j.remark);
+          sightCells.set(key, { at: now(), full: true, list: await describe(j.elements, sightCells.get(key).wd ?? []) }); slow = 2000;
+        }
+        slow = 2000; sightBad.delete(key); await writeAtomic(SIGHTS, JSON.stringify([...sightCells]));
+      } catch (e) { sightBad.set(key, now()); console.warn('sights', key, e.message.replace(/\s+/g, ' ').slice(0, 90)); slow = Math.min(120e3, Math.max(slow * 2, e.upstream === 429 ? 30e3 : 0)); }
+      await sleep(slow > 2000 ? slow : first >= 0 ? 1200 : slow);
+    }
+  } finally { sightBusy--; }
+}
+function apiSights(b) {
+  if (!Array.isArray(b.path) || b.path.length < 2 || b.path.length > 20000) throw new HttpError(400, 'Bad path');
+  const line = b.path.map(p => [num(p[0], -180, 180, 'longitude'), num(p[1], -90, 90, 'latitude')]), want = new Set(); // in driving order, so what's ahead comes first
+  for (let i = 1; i < line.length; i++) {
+    const n = Math.max(1, Math.ceil(haversine(line[i - 1], line[i]) / 3000));
+    for (let k = 0; k <= n; k++) { const lon = line[i - 1][0] + (line[i][0] - line[i - 1][0]) * k / n, lat = line[i - 1][1] + (line[i][1] - line[i - 1][1]) * k / n; for (const dx of [0, -0.1, 0.1]) for (const dy of [0, -0.08, 0.08]) want.add(cellOf(lon + dx, lat + dy)); }
+  }
+  if (want.size > 400) throw new HttpError(400, 'Route too long');
+  const left = [...want].filter(k => !sightDone(k)), ready = left.filter(k => now() - (sightBad.get(k) ?? 0) > 120);
+  sightQueue = ready; if (ready.length && !sightBusy) sightWork();
+  return { left: left.length, total: want.size, searching: sightBusy > 0, places: [...want].flatMap(k => sightCells.get(k)?.list ?? []) };
+}
+
 // ---- road work: states that publish an open feed in the national WZDx format ----
 const WORK = [
   ['Iowa', [-96.7, 40.3, -90.1, 43.6], 'https://iowa-atms.cloud-q-free.com/api/rest/dataprism/wzdx/wzdxfeed'],
@@ -630,6 +698,8 @@ async function handle(req, url) {
     case '/api/nearby': return apiNearby(await body(req));
     case '/api/roadwork': return apiRoadwork(await body(req));
     case '/api/stops': return apiStops(await body(req));
+    case '/api/about': return apiAbout(await body(req));
+    case '/api/sights': return apiSights(await body(req));
     case '/api/offline': return saveOffline();
     case '/api/key': return saveKey(await body(req));
     case '/api/trip': await writeAtomic(TRIP, JSON.stringify(await body(req))); return { ok: true };

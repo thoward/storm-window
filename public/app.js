@@ -10,13 +10,13 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto' };
+const DEFAULTS = { v: 1, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {} };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
   samples: [], work: [], workInfo: null, report: [], reportInfo: { states: [], at: {}, needKey: [], failed: [] }, quick: null, alerts: [], wxAt: 0, alertsAt: 0, radar: null,
   gps: null, d: 0, nav: false, view: 'overview', scrub: null, range: 12, tab: null, routes: null,
-  plan: null, food: [], spots: [], pois: [], poisFor: null, poiState: '', kind: 'all', more: 25, open: null, // open: the stop being looked at
+  plan: null, food: [], spots: [], sights: [], sightState: '', sightsFor: null, sightAll: false, pois: [], poisFor: null, poiState: '', kind: 'all', more: 25, open: null, // open: the stop being looked at
 };
 if (S.set.v < 2) { // travel times used to run 15% long; the learned pace made up for it
   if (localStorage.getItem('settings')) S.set.pace = clamp(S.set.pace / 0.87, 0.7, 1.4);
@@ -569,7 +569,7 @@ let menuTimer;
 function showMenu(on) { $('menu').hidden = !on; $('bMenu').setAttribute('aria-expanded', on); clearTimeout(menuTimer); if (on) { if (S.tab) openTab(S.tab); renderMenu(); menuTimer = setTimeout(() => showMenu(false), 15e3); } }
 function renderMenu() {
   const ago = t => t ? (now() - t < 90 ? 'just now' : `${span(now() - t)} ago`) : 'not yet', b = (id, icon, label, on) => `<button type="button" data-m="${id}" ${on === undefined ? '' : `aria-pressed="${on}"`}><i>${icon}</i>${label}</button>`;
-  $('menu').innerHTML = (S.nav ? `<div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}</div>` : '')
+  $('menu').innerHTML = (S.nav ? `<div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}${S.set.sights ? b('sights', '🔭', 'Sights') : ''}</div>` : '')
     + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}</div>`
     + (S.nav ? `<div class="tiles small">${b('ahead', '', 'Ahead')}${b('stops', '', 'Stops')}${b('routes', '', 'Routes')}${b('settings', '', 'Setup')}${b('end', '', 'End trip')}</div>` : '')
     + `<button type="button" class="fresh" data-m="about">Forecast ${ago(S.wxAt)} · warnings ${ago(S.alertsAt)}<u>About the data</u></button>`;
@@ -578,7 +578,7 @@ function renderMenu() {
     if (m === 'radar') { S.set.radar = !S.set.radar; saveSettings(); showRadar(); return showMenu(true); }
     if (m === 'voice') { S.set.voice = !S.set.voice; if (!S.set.voice) speechSynthesis?.cancel(); saveSettings(); return showMenu(true); }
     showMenu(false);
-    if (m === 'pause') pause(!S.trip.paused); else if (m === 'end') endNav(); else if (TITLES[m]) openTab(m); else quick(m);
+    if (m === 'sights') { S.kind = 'sight'; S.more = 8; openTab('stops'); $('sheetBody').querySelector('[data-kind=sight]')?.closest('.chips').previousElementSibling.scrollIntoView(); } else if (m === 'pause') pause(!S.trip.paused); else if (m === 'end') endNav(); else if (TITLES[m]) openTab(m); else quick(m);
   });
 }
 $('bMenu').onclick = () => showMenu($('menu').hidden);
@@ -667,18 +667,22 @@ const TABS = {
       + `<h3>Suggested</h3><div class="pair"><label>Since fill-up<select id="uf">${[...new Set([0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, fm])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} mi` : 'Just filled', fm)).join('')}</select></label><label>Driving since sleep<select id="us">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, sh])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just slept', sh)).join('')}</select></label><label>Driving since a meal<select id="um">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, em])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just ate', em)).join('')}</select></label></div>`
       + (S.poisFor === route().id ? S.plan.gaps : []).map(g => `<p class="warn">⛽ ${gapText(g, sched.d0)}</p>`).join('')
       + (suggested.length ? suggested.map((x, i) => row(x.why === 'meal' ? { kind: 'food', name: `Meal in ${x.poi.town || townAt(x.poi.d)}` } : x.poi, i, 'data-sug', `${span(x.min * 60)}<small>${clock(x.at, x.poi.d)}</small>`, (x.why === 'meal' ? [miles(x.poi.d - sched.d0), `${eats(spotOf(x.poi)).length} places likely open`, mealBy(x.poi), `top pick: ${esc(x.poi.name)}`] : [WHY[x.why], esc(x.poi.town ?? ''), miles(x.poi.d - sched.d0), hoursAt(x.poi, x.at).text]).filter(Boolean).join(' · '))).join('') + `<button class="primary" id="addAll">Add all ${suggested.length}</button><p class="dim"><small>You can change or skip each one afterwards.</small></p>` : '<p class="dim">Nothing more needed for fuel or sleep.</p>')
-      + `<h3>All stops ahead</h3><div class="chips">${[['all', 'All'], ['truck', 'Truck stops'], ['rest', 'Rest areas'], ['food', 'Food']].map(([k, l]) => `<button data-kind="${k}" aria-pressed="${S.kind === k}">${l}</button>`).join('')}</div>`
+      + `<h3>All stops ahead</h3><div class="chips">${[['all', 'All'], ['truck', 'Truck stops'], ['rest', 'Rest areas'], ['food', 'Food'], ['sight', '🔭 Sights']].map(([k, l]) => `<button data-kind="${k}" aria-pressed="${S.kind === k}">${l}</button>`).join('')}</div>`
       + (S.poiState ? `<p class="dim">${esc(S.poiState)}</p>` : '')
       + (S.kind === 'food' ? spots.map((s, i) => row({ kind: 'food', name: s.town || townAt(s.d) }, i, 'data-spot', `${miles(s.d - sched.d0)}<small>${clock(sched.eta(s.d), s.d)}</small>`, `${s.n} place${s.n > 1 ? 's' : ''} likely open`)).join('') : '')
+      + (S.kind === 'sight' ? sightRows(sched, on, row) : '')
       + list.slice(0, S.more).map((p, i) => row(p, i, 'data-poi', `${miles(p.d - sched.d0)}<small>${clock(sched.eta(p.d), p.d)}</small>`, [esc(p.town ?? ''), p.kind === 'rest' ? (p.noToilets ? 'parking only' : 'rest area') : '', p.mile && p.mile !== 'NA' && esc(/^\d/.test(p.mile) ? `mile ${p.mile}` : p.mile), p.unsure && 'check which side', hrs(p), wx(p, sched.eta(p.d))].filter(Boolean).join(' · '))).join('')
-      + (list.length > S.more ? '<button class="wide" id="more">Show more</button>' : !list.length && !spots.length && !S.poiState ? '<p class="dim">None found.</p>' : '')
+      + (list.length > S.more ? '<button class="wide" id="more">Show more</button>' : !list.length && !spots.length && !S.poiState && S.kind !== 'sight' ? '<p class="dim">None found.</p>' : '')
       + `<p class="dim"><small>Places that will be closed when you arrive are left out${holidayAt(now()) ? ', but holiday hours can differ, so call ahead' : ''}. Rest areas on the other side of the highway are left out. Closures and time limits for overnight parking aren't shown, so check the signs.</small></p>`;
     box.querySelectorAll('[data-on]').forEach(c => c.onchange = () => { mine[+c.dataset.on].on = c.checked; c.blur(); applyStops(); });
     box.querySelectorAll('[data-mine]').forEach(b => b.onclick = () => openStop(mine[+b.dataset.mine]));
     box.querySelectorAll('[data-sug]').forEach(b => b.onclick = () => { const x = suggested[+b.dataset.sug]; if (x.why === 'meal') openFood(spotOf(x.poi)); else openStop(x.poi, x.min); });
     box.querySelectorAll('[data-spot]').forEach(b => b.onclick = () => openFood(spots[+b.dataset.spot]));
     box.querySelectorAll('[data-poi]').forEach(b => b.onclick = () => openStop(list[+b.dataset.poi]));
-    box.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { S.kind = b.dataset.kind; S.more = 25; renderTab(); });
+    box.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { S.kind = b.dataset.kind; S.more = S.kind === 'sight' ? 8 : 25; renderTab(); });
+    box.querySelectorAll('[data-sight]').forEach(b => b.onclick = () => { const p = sightRows.list[+b.dataset.sight]; openStop(p, p.min); });
+    const sx = box.querySelector('#sightSet'); if (sx) sx.onclick = () => { openTab('settings'); $('cats')?.scrollIntoView({ block: 'center' }); };
+    const ms = box.querySelector('#moreSights'), as = box.querySelector('#allSights'); if (ms) ms.onclick = () => { S.more += 12; renderTab(); }; if (as) as.onclick = () => { S.sightAll = !S.sightAll; S.more = 8; renderTab(); };
     box.querySelector('#uf').onchange = e => { used.fuel = +e.target.value * MI; saveUsed(); e.target.blur(); compute(); };
     box.querySelector('#us').onchange = e => { used.sleep = +e.target.value * 3600; S.trip.stayFrom = 0; saveUsed(); saveTrip(); e.target.blur(); compute(); };
     box.querySelector('#um').onchange = e => { used.meal = +e.target.value * 3600; saveUsed(); e.target.blur(); compute(); };
@@ -705,7 +709,8 @@ const TABS = {
       <h3>Weather by leaving time</h3><p>${best === list[0] ? 'Leaving now has the least weather risk in the next two days.' : `Least weather risk: ${line(best)}`}</p>
       <div class="bars">${list.map((x, i) => `<button data-i="${i}" class="s${x.peak}" aria-pressed="${x === sel}" aria-label="${esc(line(x))}"><i style="height:${Math.max(6, x.sum / max * 100)}%"></i></button>`).join('')}</div>
       <div class="axis"><span>Now</span><span>Total weather risk</span><span>+48 h</span></div>
-      ${best !== sel ? '<button class="wide" id="best">Use the least risky time</button>' : ''}`;
+      ${best !== sel ? '<button class="wide" id="best">Use the least risky time</button>' : ''}${departSights(sched)}`;
+    box.querySelectorAll('[data-sight]').forEach(b => b.onclick = () => { const p = S.sights.find(x => x.id === b.dataset.sight); S.kind = 'sight'; openStop(p, p.min); });
     const set = t => { leaveAt(t); renderTab(); };
     box.querySelector('#less').onclick = () => set(Math.ceil(cur / 1800 - 1) * 1800);
     box.querySelector('#more').onclick = () => set(Math.floor(cur / 1800 + 1) * 1800);
@@ -750,6 +755,7 @@ const TABS = {
       ['Road work', !w ? 'Not loaded yet' : `${ago(w.at)}${w.failed.length ? `. Not answering: ${esc(w.failed.join(', '))}` : ''}`, w?.states.length ? `State transportation departments. On this route: ${esc(w.states.join(', '))} only.` : 'State transportation departments. None on this route publish an open feed.'],
       ['Stops and opening hours', '', 'Rest areas: US Department of Transportation. Truck stops, gas, food and hours: OpenStreetMap, saved for up to two weeks. Holiday hours aren\'t known.'],
       ...Object.keys(DOT).map(st => [`${DOT[st]} road report`, S.reportInfo.at[st] ? ago(S.reportInfo.at[st]) : S.reportInfo.needKey.includes(st) ? 'Needs a free key (see Setup)' : S.reportInfo.states.includes(st) ? 'Not loaded yet' : 'Not on this route', `${link(new URL(DOT_LINK[st]).host, `${DOT[st]} DOT`)}. ${st === 'WY' ? 'I-80 only. ' : ''}Checked about every 7 minutes. Each section shows its own report time.`]),
+      ['Interesting places', S.sightState || (S.sights.length ? `${S.sights.length} along this route` : ''), `OpenStreetMap, ${link('www.wikidata.org', 'Wikidata')} and Wikipedia (text under CC BY-SA). Atlas Obscura places are recognized through Wikidata, which links to them.`],
       ['Elevation', '', `${link('registry.opendata.aws/terrain-tiles', 'Terrain Tiles')} on AWS, built from USGS and other public surveys.`],
       ['Place search', '', `${link('photon.komoot.io', 'Photon')}, ${link('nominatim.org', 'Nominatim')} and ${link('www.geonames.org', 'GeoNames')}.`],
     ];
@@ -762,10 +768,16 @@ const TABS = {
       <label class="f">Roads<select data-s="freeways">${[[0, 'Fastest'], [1, 'Prefer freeways']].map(([v, l]) => `<option value="${v}" ${v === +S.set.freeways ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Pace<select data-s="pace">${[...new Set([0.92, 1, 1.1, 1.2, +S.set.pace.toFixed(2)])].sort().map(v => `<option value="${v}" ${v === +S.set.pace.toFixed(2) ? 'selected' : ''}>${v < 0.96 ? 'Fast' : v <= 1.04 ? 'Typical' : v <= 1.12 ? 'Relaxed' : 'Slow'} (${v})</option>`).join('')}</select></label>
       <p class="dim"><small>Pace adjusts itself to how you drive.</small></p>
+      <label class="f">Interesting places<select data-s="sights">${[[0, 'Off'], [5, 'Only the best'], [2.6, 'More of them']].map(([v, l]) => `<option value="${v}" ${v === +S.set.sights ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Longest detour to mention<select data-s="detour">${[10, 15, 20, 30, 45, 60].map(v => `<option value="${v}" ${v === +S.set.detour ? 'selected' : ''}>${v} min</option>`).join('')}</select></label>
+      <label class="f">Longest visit<select data-s="visit">${[[15, '15 min'], [30, '30 min'], [60, '1 hour'], [90, '1.5 hours'], [999, 'Any length']].map(([v, l]) => `<option value="${v}" ${v === +S.set.visit ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <p class="dim"><small>Tap a kind to turn it on, make it a ★ favorite, or turn it off. Favorites, and places near stops you're already making, come up more.</small></p>
+      <div class="chips" id="cats">${Object.entries(CATS).map(([k, l]) => `<button type="button" data-cat="${k}" aria-pressed="${catOf(k) > 0}">${catOf(k) === 2 ? '★ ' : ''}${l}</button>`).join('')}</div>
       <label class="f">Colors<select data-s="theme">${['auto', 'light', 'dark'].map(v => `<option ${v === S.set.theme ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <h3>Road report keys</h3><p>Utah and Idaho share live road reports with a free key. Make an account on each site, ask for a developer key, then paste it here.</p>${[['UT', 'www.udottraffic.utah.gov'], ['ID', '511.idaho.gov']].map(([st, h]) => `<label class="f">${DOT[st]}<input type="text" data-key="${st}" placeholder="Paste key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="dim"><small><span id="key${st}"></span> <a href="https://${h}/developers/doc" target="_blank" rel="noopener">Get a key</a></small></p>`).join('')}
       <h3>No signal</h3><p>Save the map along your route to the laptop, so it still draws in dead zones. Uses roughly 100 MB of data for a cross-country trip.</p><button class="wide" id="save" ${route() ? '' : 'disabled'}>Save map for this route</button><p id="saveState" class="dim"></p>
       <button class="wide" id="about">About the data</button>`;
+    box.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { const k = b.dataset.cat, v = (catOf(k) + 1) % 3; S.set.cats = { ...S.set.cats, [k]: v }; saveSettings(); b.setAttribute('aria-pressed', v > 0); b.textContent = `${v === 2 ? '★ ' : ''}${CATS[k]}`; });
     api('/api/keys').then(k => ['UT', 'ID'].forEach(st => { const e = $(`key${st}`); if (e && k[st] && !e.textContent) e.textContent = 'Connected.'; })).catch(() => {});
     box.querySelectorAll('[data-key]').forEach(i => i.onchange = async () => {
       const st = i.dataset.key, key = i.value.trim(), e = $(`key${st}`); if (!key) return;
@@ -773,7 +785,7 @@ const TABS = {
       try { await api('/api/key', { state: st, key }, 30e3); i.value = ''; e.textContent = 'Connected.'; loadReport(true); } catch (x) { e.textContent = `${x.message}`; }
     });
     box.querySelector('#about').onclick = () => openTab('about');
-    box.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const k = i.dataset.s; S.set[k] = i.type === 'checkbox' ? i.checked : k === 'theme' ? i.value : +i.value; saveSettings(); applyTheme(); compute(); });
+    box.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const k = i.dataset.s; S.set[k] = i.type === 'checkbox' ? i.checked : k === 'theme' ? i.value : +i.value; saveSettings(); applyTheme(); if (k === 'sights' && S.set.sights) loadSights(); compute(); });
     const poll = async () => {
       const o = await api('/api/offline').catch(() => null), p = $('saveState'); if (!p || !o || o.state === 'idle') return;
       p.textContent = o.state === 'done' ? `Saved ${o.done - o.failed} of ${o.total} map tiles${o.failed ? '. Tap again to retry the rest.' : '.'}` : `Saving: ${Math.round(o.done / o.total * 100)}%, ${(o.bytes / 1e6).toFixed(0)} MB`;
@@ -808,7 +820,7 @@ function search(box, key) {
 
 // ---- optional stops ----
 const holidayAt = t => { const d = new Date(t * 1000); return /^(12-2[2-5]|12-31|1-1)$/.test(`${d.getMonth() + 1}-${d.getDate()}`); };
-const stopIcon = p => ({ rest: '🅿️', truck: '⛽', gas: '⛽', food: '🍔' })[p.kind] ?? '📍';
+const stopIcon = p => ({ rest: '🅿️', truck: '⛽', gas: '⛽', food: '🍔', sight: '🔭' })[p.kind] ?? '📍';
 const nearest = d => S.samples.reduce((a, b) => b.wx && (!a || Math.abs(b.d - d) < Math.abs(a.d - d)) ? b : a, null);
 let rawPois = [];
 /** Put places on the current route: distance along it, right side of the road, duplicates merged. */
@@ -857,6 +869,7 @@ async function loadHours(places) {
 /** Open on arrival? open is true, false, or null when nobody has listed the hours. */
 function hoursAt(p, t) {
   if (p.kind === 'rest') return { open: true, text: '' };
+  if (p.kind === 'sight' && OUTSIDE.has(p.type) && !(p.osms ?? []).some(i => hoursOf[i])) return { open: null, text: '' };
   const h = (p.osms ?? []).map(i => hoursOf[i]).find(Boolean), off = offsetAt(p.d), a = h && P.openAt(h, t, off);
   if (a) {
     // Ten minutes is the least that's any use.
@@ -894,7 +907,7 @@ function checkHours() {
     if (s.at || !s.kind || s.d < S.d) continue;
     const h = hoursAt(s, S.plan.sched.eta(s.d));
     if (h.open !== false) s.shut = false;
-    else if (!s.shut) { s.shut = true; ask(`${s.name} will be closed when you get there (${h.text}).`, [['Find another', () => { S.trip.stops = S.trip.stops.filter(x => x !== s); applyStops(); quick(s.kind === 'food' ? 'food' : s.why === 'sleep' ? 'break' : 'gas'); }]], 25); }
+    else if (!s.shut) { s.shut = true; ask(`${s.name} will be closed when you get there (${h.text}).`, s.kind === 'sight' ? [['Drop it', () => { S.trip.stops = S.trip.stops.filter(x => x !== s); applyStops(); }]] : [['Find another', () => { S.trip.stops = S.trip.stops.filter(x => x !== s); applyStops(); quick(s.kind === 'food' ? 'food' : s.why === 'sleep' ? 'break' : 'gas'); }]], 25); }
   }
 }
 async function loadStops(waiting = false) {
@@ -916,6 +929,109 @@ async function loadStops(waiting = false) {
   placePois(); compute();
 }
 /** One town's places to eat. */
+// ---- interesting places near the road ----
+let rawSights = []; const detours = new Map(), sightTold = new Map(JSON.parse(localStorage.getItem('sightTold') ?? '[]'));
+const OUTSIDE = new Set(['viewpoint', 'nature', 'ghost', 'art', 'history', 'mine', 'drive', 'building']);
+const CATS = { sight: 'Curiosities', viewpoint: 'Viewpoints', nature: 'Natural wonders', ghost: 'Ghost towns', history: 'Monuments & ruins', museum: 'Museums & tours', drive: 'Scenic drives', building: 'Historic buildings', art: 'Statues & art', mine: 'Old mines' };
+/** 0 off, 1 on, 2 favorite. The last three are off until asked for: there are a lot of them. */
+const catOf = t => S.set.cats?.[t] ?? (['building', 'art', 'mine'].includes(t) ? 0 : 1);
+/** A stop you're making anyway, close to this place. */
+const besideStop = p => active().find(s => s !== p && s.kind !== 'sight' && !s.at && P.haversine([s.lon, s.lat], [p.lon, p.lat]) < 6500);
+const rankOf = p => p.score + (catOf(p.type) === 2 ? 3 : 0) + (besideStop(p) ? 2 : 0);
+/** Within your limits for kind, detour and time there. */
+const fits = p => catOf(p.type) > 0 && detourSec(p) <= S.set.detour * (detours.get(p.id)?.route ? 60 : 90) && p.min <= S.set.visit;
+const tellSight = (p, how) => { sightTold.set(p.id, how); localStorage.setItem('sightTold', JSON.stringify([...sightTold].slice(-300))); };
+async function loadSights() {
+  const r = route(); if (!r || !S.set.sights || S.sightsFor === r.id) return;
+  clearTimeout(loadSights.t); let again = 0;
+  try {
+    const from = S.nav ? r.cumD.findIndex(d => d > S.d - 5000) : 0, j = await api('/api/sights', { path: r.coords.slice(Math.max(0, Math.min(from, r.coords.length - 2))) }, 30e3); if (route() !== r) return;
+    rawSights = j.places; store.put('sights', rawSights); if (j.left) again = j.searching ? 8000 : 90e3; else S.sightsFor = r.id;
+    S.sightState = j.left ? 'Still looking. More places will fill in.' : '';
+  } catch { if (route() !== r) return; if (!rawSights.length) rawSights = await store.get('sights') ?? []; S.sightState = 'Can\'t look up more places right now.'; again = 90e3; }
+  if (again) loadSights.t = setTimeout(loadSights, again);
+  placeSights(); if (S.tab === 'stops' && S.kind === 'sight' && !S.open) renderTab();
+}
+function placeSights() {
+  const r = route(); if (!r) return;
+  S.sights = rawSights.map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
+    // The better it is, the farther off the road it may be.
+    .filter(p => p.off < (p.score >= 5 ? 20e3 : p.score >= 3 ? 9e3 : 4e3) && p.d > 1000 && p.d < r.dist - 1000 && !(p.off > 4000 && p.d < 3000)).sort((a, b) => a.d - b.d);
+}
+/** Worth arriving at time t? Listed hours, and daylight for anything outdoors. null when hours aren't listed. */
+function visitable(p, t) {
+  const h = hoursAt(p, t).open; if (h === false) return false;
+  if (OUTSIDE.has(p.type) && P.sunAltitude(p.lat, p.lon, t) < -3) return false;
+  return h ?? (OUTSIDE.has(p.type) ? true : atNight(t, p.d) ? false : null);
+}
+const guessDetour = p => p.off * 1.35 * 2 / 15; // seconds, at about 35 mph on side roads
+const detourSec = p => detours.get(p.id)?.sec ?? guessDetour(p);
+/** Ask the router for the real detour: from the highway before it, in, and back onto the highway after. */
+async function loadDetour(p) {
+  const had = detours.get(p.id), r = route(); if (had && had.route === r.id && !had.bad || had?.busy) return had;
+  detours.set(p.id, { ...had, busy: true });
+  try {
+    const pad = Math.max(12 * MI, p.off * 1.6), ai = Math.max(0, r.cumD.findLastIndex(d => d <= Math.max(S.nav ? S.d : 0, p.d - pad))), bi = Math.min(r.coords.length - 2, r.cumD.findIndex(d => d >= Math.min(r.dist, p.d + pad)) < 0 ? r.coords.length - 2 : r.cumD.findIndex(d => d >= Math.min(r.dist, p.d + pad)));
+    const at = i => ({ lon: r.coords[i][0], lat: r.coords[i][1] }), brg = i => P.bearing(r.coords[i], r.coords[i + 1]);
+    const j = await api('/api/route', { from: at(ai), heading: brg(ai), to: at(bi + 1), mid: [{ lon: p.lon, lat: p.lat }, { ...at(bi), via: true, bearing: brg(bi), range: 60 }] }, 25e3);
+    const x = P.detourOf(r, j.routes[0], r.cumD[ai], r.cumD[bi + 1]); detours.set(p.id, { ...x, route: r.id });
+  } catch (e) { detours.set(p.id, { sec: had?.sec, bad: true, at: now() }); }
+  if (S.open?.p?.id === p.id) renderTab();
+  return detours.get(p.id);
+}
+/** Fuller descriptions, fetched only for places being looked at or about to be mentioned. */
+async function about(list) {
+  const ids = list.filter(p => p.wiki && !p.long && !p.asked).map(p => { p.asked = true; return p.id; }); if (!ids.length) return;
+  try { const j = await api('/api/about', { ids }, 15e3); for (const p of [...S.sights, ...rawSights]) if (j.places[p.id]) Object.assign(p, j.places[p.id]); if (S.tab === 'stops' && (S.kind === 'sight' || S.open?.p?.kind === 'sight') && !$('sheetBody').contains(document.activeElement)) renderTab(); }
+  catch (e) { console.warn('about', e.message); }
+}
+/** What stopping there does to the plan: new arrival, and planned stops that would be closed because of it. */
+function sightEffect(p, min) {
+  const o = options(), plain = P.schedule(route(), o), w = P.schedule(route(), { ...o, stops: [...o.stops, { d: p.d, sec: min * 60 + detourSec(p), ref: p }] });
+  const misses = active().filter(s => s !== p && s.d > p.d && !s.at && hoursAt(s, plain.eta(s.d)).open !== false && (s.kind === 'sight' ? visitable(s, w.eta(s.d)) : hoursAt(s, w.eta(s.d)).open) === false);
+  return { later: w.arrive - plain.arrive, arrive: w.arrive, misses };
+}
+/** Leave earlier or later to catch it? */
+function sightTiming(p) {
+  const t = S.plan.sched.eta(p.d), start = S.plan.sched.start ?? now(), c = P.catchIt(x => { const a = visitable(p, x); return a === false ? false : visitable(p, x + 1200) === false ? false : a; }, t, { earliest: S.nav ? 0 : Math.max(-6 * 3600, now() - start) });
+  const dark = OUTSIDE.has(p.type) && P.sunAltitude(p.lat, p.lon, t) < -3, why = dark ? 'dark' : 'closed', at = s => clock(start + s, 0);
+  if (c.ok) return !c.latest || c.latest > 3 * 3600 ? '' : S.nav ? `You have about ${span(c.latest)} to spare before it's too late to visit.` : `To catch it, leave by about ${at(c.latest)}.`;
+  if (c.shift === null) return `It'll likely be ${why} when you get there.`;
+  return c.shift < 0 ? `It'll likely be ${why} when you get there. <b>Leave by about ${at(c.shift)} to catch it.</b>` : S.nav ? `It'll likely be ${why} when you get there, until about ${span(c.shift)} later.` : `It'll likely be ${why} when you get there. Leaving at about ${at(c.shift)} or later would work.`;
+}
+const firstLine = p => { const m = (p.text ?? '').match(/^.{30,}?[.!?](?= [A-Z]|$)/); return (m ? m[0] : p.text ?? '').slice(0, 220); };
+function sightInfo(p, min) {
+  if (S.trip.stops.includes(p)) { const m = visitable(p, S.plan.sched.eta(p.d)) === false; return `<p>${esc(p.text ?? '')}</p>${m ? '<p class="warn">It may be closed or dark when you get there.</p>' : ''}`; }
+  const x = detours.get(p.id), e = sightEffect(p, min), q = encodeURIComponent(`${p.name} ${p.town ?? ''}`), link = (u, l) => `<a href="${esc(u)}" target="_blank" rel="noopener">${l}</a>`, tm = sightTiming(p), cold = [10, 11, 0, 1, 2, 3].includes(new Date().getMonth());
+  return `<p>${esc(p.text || `${p.label}. No description listed.`)}</p><p><b>${x?.route ? `About ${span(x.sec)} of extra driving` : `Roughly ${span(guessDetour(p))} of extra driving${x?.bad ? '' : ' (checking…)'}`}</b>, plus time there: people might spend about ${span(p.min * 60)}, but that's a guess from the kind of place it is. With ${span(min * 60)} there, you'd arrive ${clock(e.arrive, route().dist)}.${x?.step?.exits ? ` Exit ${esc(x.step.exits.split(';')[0])}.` : ''}${p.fee ? ' Charges admission.' : ''}</p>`
+    + (tm ? `<p class="warn">${tm}</p>` : '') + (e.misses.length ? `<p class="warn">You'd miss ${esc(e.misses.map(s => s.name).join(', '))}: closed by the time you got there.</p>` : '')
+    + (cold ? '<p class="dim"><small>Side roads and viewpoints can be closed or unplowed in winter. Look before you turn off.</small></p>' : '')
+    + `<p><small>${[p.ao && link(`https://www.atlasobscura.com/places/${encodeURIComponent(p.ao)}`, 'Atlas Obscura'), p.wiki && link(`https://en.wikipedia.org/wiki/${encodeURIComponent(p.wiki)}`, 'Wikipedia'), p.site && link(p.site, 'Website'), link(`https://www.google.com/maps/search/?api=1&query=${q}`, 'Google Maps'), link(`https://duckduckgo.com/?q=${q}`, 'Search')].filter(Boolean).join(' · ')}</small></p>`;
+}
+let sightAt = 0, sightTrying = false;
+/** While driving: speak up about one good place at a time, early enough to decide and still make the exit. */
+async function watchSights() {
+  if (!S.nav || !S.plan || S.trip.paused || !onRoute || !S.set.sights || sightTrying || document.hidden || !S.gps || S.gps.speed < 8 || now() - sightAt < 600) return;
+  const step = nextStep(), v = S.gps.speed; if (step && step.d - S.d < v * 75) return; // not while a turn is coming up
+  const near = S.sights.filter(p => fits(p) && rankOf(p) >= S.set.sights && p.d > S.d + v * 300 && p.d < S.d + v * 2100 && !sightTold.has(p.id) && !S.trip.stops.some(s => s.id === p.id)).sort((a, b) => rankOf(b) - rankOf(a)).slice(0, 4);
+  sightTrying = true;
+  try {
+    for (const p of near) {
+      if (visitable(p, S.plan.sched.eta(p.d) + guessDetour(p) / 2) === false) continue;
+      const [x] = await Promise.all([loadDetour(p), about([p])]); if (!x?.route || x.route !== route()?.id || !S.nav) continue;
+      if (x.sec > S.set.detour * 60) { tellSight(p, 'far'); continue; }
+      const lead = (x.exit - S.d) / v; if (lead < 240 || lead > 1200) continue; // 4 to 20 minutes before the exit
+      if (visitable(p, S.plan.sched.eta(p.d) + x.sec / 2) === false || sightEffect(p, p.min).misses.length) continue;
+      const s2 = nextStep(); if (s2 && s2.d - S.d < v * 45) return;
+      sightAt = now(); tellSight(p, 'told');
+      const beside = besideStop(p), exit = x.step?.exits ? `exit ${x.step.exits.split(';')[0]}` : 'the turn', extra = Math.max(1, Math.round(x.sec / 60));
+      say(`Possible stop: ${p.name}. ${firstLine(p)} ${beside ? `It's close to your stop at ${beside.name}. ` : ''}It adds about ${extra} minute${extra > 1 ? 's' : ''} of driving, and maybe ${spokenSpan(p.min * 60)} there. ${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}.`);
+      ask(`🔭 ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => tellSight(p, 'no')]], 60);
+      return;
+    }
+  } finally { sightTrying = false; }
+}
+setInterval(watchSights, 10e3);
 function openFood(spot) {
   S.open = { spot, type: 'all', more: 8 }; S.tab = 'stops'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons();
   loadHours(spot.places.slice().sort((a, b) => a.off - b.off).slice(0, 100));
@@ -935,10 +1051,22 @@ function foodList(box, o) {
 }
 function openStop(p, min, back) {
   const have = S.trip.stops.find(s => s === p || (p.id && s.id === p.id && !s.done));
-  S.open = { p: have ?? p, min: have ? Math.round(have.sec / 60) : min ?? (p.kind === 'rest' ? 15 : 20), back };
+  if (p.kind === 'sight') { p = S.sights.find(x => x.id === p.id) ?? p; loadDetour(p); about([p]); }
+  S.open = { p: have ?? p, min: have ? Math.round(have.sec / 60) : min ?? (p.kind === 'rest' ? 15 : p.min ?? 20), back };
   S.tab = 'stops'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons();
 }
 const worstText = c => !c.worst || c.peak < 1 ? 'nothing notable ahead' : `worst is ${esc((c.worst.sev > (c.worst.w?.sev ?? 0) ? topAlert(c.worst).name : c.worst.w.label).toLowerCase())} near ${esc(c.worst.town ?? '')}, ${clock(c.worst.t, c.worst.d)}`;
+function sightRows(sched, on, row) {
+  if (!S.set.sights) return '<p class="dim">Interesting places are turned off in Setup.</p>';
+  const all = S.sights.filter(p => p.d > sched.d0 + 1000 && !on.has(p.id) && fits(p) && (S.sightAll || rankOf(p) >= S.set.sights)), show = all.slice(0, S.more); sightRows.list = show; about(show);
+  return (S.sightState ? `<p class="dim">${esc(S.sightState)}</p>` : '') + (show.map((p, i) => { const t = sched.eta(p.d), v = visitable(p, t), dark = OUTSIDE.has(p.type) && P.sunAltitude(p.lat, p.lon, t) < -3; return row(p, i, 'data-sight', `${miles(p.d - sched.d0)}<small>${clock(t, p.d)}</small>`, [esc(p.label), esc(p.town ?? ''), `+${span(Math.max(60, detourSec(p)))} drive, ~${span(p.min * 60)} there`, besideStop(p) && `by your ${esc(besideStop(p).name)} stop`, v === false ? `⚠️ ${dark ? 'dark' : 'closed'} when you arrive` : hoursAt(p, t).text].filter(Boolean).join(' · ') + (p.text ? `<br>${esc(firstLine(p).slice(0, 110))}${firstLine(p).length > 110 ? '…' : ''}` : '')); }).join('') || (S.sightState ? '' : '<p class="dim">Nothing that stands out ahead.</p>'))
+    + (all.length > S.more ? '<button class="wide" id="moreSights">Show more</button>' : '') + `<button class="wide" id="allSights">${S.sightAll ? 'Only the best' : 'Include smaller places'}</button><button class="wide" id="sightSet">Change limits and categories</button>`;
+}
+/** The best places on the way, and whether this leaving time catches them. */
+function departSights(sched) {
+  const top = S.set.sights ? S.sights.filter(p => fits(p) && rankOf(p) >= 5).sort((a, b) => rankOf(b) - rankOf(a)).slice(0, 6).sort((a, b) => a.d - b.d) : []; if (!top.length) return '';
+  return '<h3>Interesting places at this leaving time</h3>' + top.map(p => { const t = sched.eta(p.d), v = visitable(p, t); return `<button class="row" data-sight="${esc(p.id)}"><span class="ic">${v === false ? '⚠️' : '🔭'}</span><span class="grow"><b>${esc(p.name)}</b><small>${sightTiming(p) || (v === null ? 'Hours not listed' : 'You\'d get there in time.')}</small></span><span class="t">${clock(t, p.d)}</span></button>`; }).join('');
+}
 function stopDetail(box, o) {
   const p = o.p, mine = S.trip.stops.includes(p), opts = options(), arrive = P.schedule(route(), { ...opts, stops: opts.stops.filter(s => s.ref !== p) }).eta(p.d);
   opts.stops = opts.stops.filter(s => s.ref !== p);
@@ -949,9 +1077,9 @@ function stopDetail(box, o) {
   const change = o.min === 0 ? '' : exact.unknown > none.unknown + 0.5 ? 'Part of the later drive would fall beyond the forecast.' : exact.sum < none.sum * 0.85 ? 'Better weather than driving straight through.' : exact.sum > none.sum * 1.15 ? 'Worse weather than driving straight through.' : 'About the same weather as driving straight through.';
   $('sheetTitle').textContent = p.name;
   box.innerHTML = `<button class="wide" id="back">← ${o.back ? 'More places here' : 'All stops'}</button>
-    <p>${esc(p.town ?? townAt(p.d))} · ${miles(p.d - S.plan.sched.d0)} ahead · arrive ${clock(arrive, p.d)}${here ? `<br>${here.icon} ${esc(here.label)}, ${tempF(here.temp)} when you get there` : ''}${p.noToilets ? '<br>Parking only, no restrooms listed' : ''}${hoursAt(p, arrive).text ? `<br>${esc(hoursAt(p, arrive).text.replace(/^./, c => c.toUpperCase()))}` : ''}${p.unsure ? '<br>May be on the other side of the highway; check the signs' : ''}</p>
+    <p>${esc(p.town ?? townAt(p.d))} · ${miles(p.d - S.plan.sched.d0)} ahead · arrive ${clock(arrive, p.d)}${here ? `<br>${here.icon} ${esc(here.label)}, ${tempF(here.temp)} when you get there` : ''}${p.noToilets ? '<br>Parking only, no restrooms listed' : ''}${hoursAt(p, arrive).text ? `<br>${esc(hoursAt(p, arrive).text.replace(/^./, c => c.toUpperCase()))}` : ''}${p.unsure ? '<br>May be on the other side of the highway; check the signs' : ''}</p>${p.kind === 'sight' ? sightInfo(p, o.min) : ''}
     <div class="dwell"><button id="less" aria-label="Shorter stay">−</button><b aria-live="polite">${o.min ? span(o.min * 60) : 'No stop'}</b><button id="longer" aria-label="Longer stay">+</button></div>
-    <div class="chips">${(p.kind === 'food' ? [20, 30, 45, 60, 90] : [15, 30, 60, 180, 240, 360]).map(m => `<button data-m="${m}" aria-pressed="${m === o.min}">${span(m * 60)}</button>`).join('')}</div>
+    <div class="chips">${(p.kind === 'sight' ? [10, 20, 30, 60, 90] : p.kind === 'food' ? [20, 30, 45, 60, 90] : [15, 30, 60, 180, 240, 360]).map(m => `<button data-m="${m}" aria-pressed="${m === o.min}">${span(m * 60)}</button>`).join('')}</div>
     <h3>What that does to the rest of the drive</h3>
     <div class="bars">${curve.map(c => `<button data-m="${c.min}" class="s${c.peak}" aria-pressed="${Math.abs(c.min - o.min) < 15}" aria-label="Stay ${c.min} minutes: ${P.SEV[c.peak]}"><i style="height:${Math.max(6, c.sum / top * 100)}%"></i></button>`).join('')}</div>
     <div class="axis"><span>No stop</span><span>Weather risk by length of stay</span><span>${max} h</span></div>
@@ -974,7 +1102,7 @@ function stopDetail(box, o) {
   if (rm) rm.onclick = () => { S.trip.stops = S.trip.stops.filter(s => s !== p); S.open = null; applyStops(); };
 }
 function addStop(p, min, why) {
-  S.trip.stops.push({ id: p.id, osms: p.osms, major: p.major, kind: p.kind, name: p.name, town: p.town, lon: p.lon, lat: p.lat, d: p.d, sec: min * 60, on: true, why });
+  S.trip.stops.push({ id: p.id, osms: p.osms, major: p.major, kind: p.kind, name: p.name, town: p.town, lon: p.lon, lat: p.lat, d: p.d, sec: min * 60, on: true, why, ...(p.kind === 'sight' && { checked: true, type: p.type, label: p.label, score: p.score, text: p.text, min: p.min, ao: p.ao, wiki: p.wiki, site: p.site, off: p.off }) });
   S.trip.stops.sort((a, b) => a.d - b.d);
 }
 /** Route from where you are (or the start) through the stops that are switched on. */
@@ -1135,7 +1263,7 @@ function setRoute(r, routed = []) {
   S.trip.route = r; S.d = 0; lastD = 0; onRoute = true; offCount = 0; said.clear(); stormSaid = null;
   if (S.trip.hold) { const p = P.project(r, [S.trip.hold.lon, S.trip.hold.lat]); if (p.off < 5000) S.trip.hold.d = p.d; else S.trip.hold = null; }
   if (S.gps) match(true);
-  S.work = []; S.report = placeReports(r); placePois(); saveTrip(); setScrub(null); compute(); refresh(true); loadStops(); loadWork(); loadReport();
+  placeSights(); detours.clear(); setTimeout(loadSights, 1500); S.work = []; S.report = placeReports(r); placePois(); saveTrip(); setScrub(null); compute(); refresh(true); loadStops(); loadWork(); loadReport();
 }
 
 // ---- speed, limit and temperature ----
@@ -1342,7 +1470,7 @@ function trackStops(g) {
     if (onRoute && !S.trip.paused && s.kind && !s.said && left < 2.2 * MI && left > 0.3 * MI) { s.said = true; say(`${s.name} in ${spokenMiles(left)}. You planned to stop for ${spokenSpan(s.sec)}.`); }
     if (!s.at && g.speed < 3 && far < (s.kind ? 600 : 300)) { s.at = now(); notice(`You're at ${s.name}. The plan updates when you leave.`); saveTrip(); }
     else if (s.at && far > 900) { s.done = true; saveTrip(); }
-    else if (!s.at && ((onRoute && left < -800) || (s.kind && s.min < 2500 && far > s.min + 1600 && g.speed > 18))) { s.done = true; missed = true; notice(`Passed ${s.name}. It's out of the plan.`, 8); }
+    else if (!s.at && ((onRoute && left < -800) || (s.kind && s.kind !== 'sight' && s.min < 2500 && far > s.min + 1600 && g.speed > 18))) { s.done = true; missed = true; notice(`Passed ${s.name}. It's out of the plan.`, 8); }
   }
   if (missed) { saveTrip(); if (!onRoute) lastReroute = 0; compute(); }
 }
@@ -1454,5 +1582,5 @@ if (route()) {
   const wx = await store.get('wx'); if (wx?.id === route().id) { S.samples = wx.samples; S.alerts = wx.alerts; }
   S.range = Infinity;
   if (S.trip.nav && !qs.has('sim')) startNav(); else compute();
-  camera(true); refresh(); loadStops(); loadWork(); loadReport();
+  camera(true); refresh(); loadStops(); placeSights(); setTimeout(loadSights, 3000); loadWork(); loadReport();
 } else { S.trip = null; openTab('plan'); }
