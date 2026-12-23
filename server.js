@@ -11,7 +11,7 @@ import { PbfReader } from 'pbf';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
 import { bearing, haversine, pointAt, project } from './lib/plan.js';
 import { parseReport } from './lib/wydot.js';
-import { MODELS, VARS, joinLegs, offAt, outlook, outlookPoints, splitModels, template } from './lib/outlook.js';
+import { MODELS, VARS, joinLegs, offAt, outlook, tidyRecent, outlookPoints, splitModels, template } from './lib/outlook.js';
 import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
@@ -684,7 +684,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
 // ---- saved trips, and which day to go ----
 const SAVED = path.join(DATA, 'saved.json'), saved = { trips: [], recent: [], ...JSON.parse(await readFile(SAVED, 'utf8').catch(() => '{}')) };
-const savedList = () => { const brief = ({ id, name, at, trip }) => ({ id, name, at, from: trip.from?.name, to: trip.to.name, dist: trip.route.dist, dur: trip.route.dur, stops: trip.stops.filter(s => s.on).length }); return { trips: saved.trips.map(brief), recent: saved.recent.map(brief) }; };
+const savedList = () => { saved.recent = tidyRecent(saved.recent, saved.trips, null, now()); const brief = ({ id, name, at, trip }) => ({ id, name, at, from: trip.from?.name, to: trip.to.name, dist: trip.route.dist, dur: trip.route.dur, stops: trip.stops.filter(s => s.on).length }); return { trips: saved.trips.map(brief), recent: saved.recent.map(brief) }; };
 const findSaved = id => [...saved.trips, ...saved.recent].find(x => x.id === id);
 async function apiSaved(b) {
   const label = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60), id = Math.random().toString(36).slice(2, 10);
@@ -692,7 +692,8 @@ async function apiSaved(b) {
   if (b.do === 'save' || b.do === 'recent') {
     const trip = template(b.trip); if (!trip) throw new HttpError(400, 'Plan a route first');
     const x = { id, name: label(b.name) || `${trip.from?.name ?? 'Start'} to ${trip.to.name}`, at: now(), trip };
-    if (b.do === 'save') saved.trips.unshift(x); else saved.recent = [x, ...saved.recent].slice(0, 10);
+    const over = b.do === 'save' && b.over ? saved.trips.find(t => t.id === b.over) : null; if (b.do === 'save' && b.over && !over) throw new HttpError(404, 'That saved trip is gone');
+    if (over) Object.assign(over, { at: now(), trip }); else if (b.do === 'save') saved.trips.unshift(x); else saved.recent = tidyRecent(saved.recent, saved.trips, x, now());
   } else if (b.do === 'keep') { const i = saved.recent.findIndex(x => x.id === b.id); if (i >= 0) { const [x] = saved.recent.splice(i, 1); saved.trips.unshift({ ...x, name: label(b.name) || x.name }); } }
   else if (b.do === 'join') {
     const [x, y] = [b.id, b.next].map(findSaved); if (!x || !y) throw new HttpError(404, 'That trip is gone');

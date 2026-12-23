@@ -752,9 +752,13 @@ const TABS = {
     if (S.look) return lookDetail(box, S.look);
     const v = S.savedList; if (!v) { box.innerHTML = '<p>Loading…</p>'; api('/api/saved', undefined, 10e3).then(j => { S.savedList = j; if (S.tab === 'saved') renderTab(); }, () => { box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; }); return; }
     const row = x => `<button class="row" data-look="${x.id}"><span class="grow"><b>${esc(x.name)}</b><small>${miles(x.dist)} · ${span(x.dur)} driving · ${x.stops} stop${x.stops === 1 ? '' : 's'}</small></span><span class="t">›</span></button>`;
+    // Once driving has started the route gets trimmed, so it can't be written over the original.
+    const orig = route() && !S.trip.kept && v.trips.find(x => x.id === S.trip.tpl);
     box.innerHTML = '<p>Keep a trip\'s route and stops, then see which day looks best for driving it again.</p>' + (v.trips.map(row).join('') || '<p class="dim">Nothing saved yet.</p>')
-      + (route() ? `<h3>Save the current trip</h3><input id="sName" maxlength="60" aria-label="Name for this trip" value="${esc(`${S.trip.from?.name ?? 'Start'} to ${S.trip.to.name}`)}"><button class="primary" id="sSave">Save this trip</button>${S.nav && S.d > 5000 ? '<p class="dim"><small>If you\'ve changed course since starting, the full trip as you began it is under Recent.</small></p>' : ''}` : '')
-      + (v.recent.length ? `<h3>Recent</h3>${v.recent.map(row).join('')}` : '');
+      + (orig ? `<h3>Changes to the current trip</h3><p class="dim"><small>This is a copy of ${esc(orig.name)}. The original stays as it was unless you save over it.</small></p><button class="wide" id="sOver">Save changes to ${esc(orig.name)}</button>` : '')
+      + (route() ? `<h3>${orig ? 'Or save it as a new trip' : 'Save the current trip'}</h3><input id="sName" maxlength="60" aria-label="Name for this trip" value="${esc(`${S.trip.from?.name ?? 'Start'} to ${S.trip.to.name}`)}"><button class="primary" id="sSave">Save this trip</button>${S.nav && S.d > 5000 ? '<p class="dim"><small>If you\'ve changed course since starting, the full trip as you began it is under Recent.</small></p>' : ''}` : '')
+      + (v.recent.length ? `<details><summary>Recent (${v.recent.length})</summary><p class="dim"><small>Trips you drove or replaced without saving. They go away after 60 days unless you keep them.</small></p>${v.recent.map(row).join('')}</details>` : '');
+    const ov = box.querySelector('#sOver'); if (ov) ov.onclick = () => { if (!ov.dataset.sure) { ov.dataset.sure = 1; ov.textContent = `Replace the saved ${orig.name}?`; return; } api('/api/saved', { do: 'save', over: orig.id, trip: S.trip }, 15e3).then(j => { S.savedList = j; notice(`${orig.name} updated.`); renderTab(); }, e => notice(`That didn't save: ${e.message}`)); };
     box.querySelectorAll('[data-look]').forEach(b => b.onclick = () => openLook([...v.trips, ...v.recent].find(x => x.id === b.dataset.look)));
     const s = box.querySelector('#sSave'); if (s) s.onclick = () => api('/api/saved', { do: 'save', name: box.querySelector('#sName').value, trip: S.trip }, 15e3).then(j => { S.savedList = j; notice('Trip saved.'); document.activeElement?.blur(); renderTab(); }, e => notice(`That didn't save: ${e.message}`));
   },
@@ -1034,7 +1038,7 @@ async function useSaved(k, t) {
   if (!k.id) { openTab('depart'); leaveAt(t); renderTab(); return; }
   try {
     const { trip } = await api('/api/saved', { do: 'load', id: k.id }, 15e3); if (route() && !qs.has('sim')) await keepRecent();
-    S.trip = { from: trip.from, to: trip.to, stops: trip.stops, avoid: trip.avoid, departAt: Math.round(t), stayFrom: null, hold: null };
+    S.trip = { from: trip.from, to: trip.to, stops: trip.stops, avoid: trip.avoid, departAt: Math.round(t), stayFrom: null, hold: null, tpl: S.savedList?.trips.some(x => x.id === k.id) ? k.id : null };
     S.samples = []; S.look = null; S.range = Infinity; S.view = 'overview'; draft = null; putRoute(trip.route, trip.stops); S.tab = null; openTab('depart'); camera(); notice(`Planned: ${k.name}, leaving ${clock(t, 0)}.`);
   } catch (e) { notice(`Can't load that trip: ${e.message}`); }
 }
@@ -1425,7 +1429,7 @@ function choose(r) {
   const { from, to, stops, list } = S.routes, old = S.trip;
   // Keep chosen rest and truck stops that this highway also passes.
   const kept = (old?.stops ?? []).filter(s => s.kind && !s.done && P.project(r, [s.lon, s.lat]).off < 2500);
-  S.trip = { from, to, stops: [...stops.map(({ name, lon, lat, sec }, i) => ({ name, lon, lat, sec, d: r.legEnds[i] })), ...kept], departAt: S.nav ? null : old?.departAt ?? null, stayFrom: S.nav ? null : old?.stayFrom ?? null, hold: null };
+  S.trip = { from, to, stops: [...stops.map(({ name, lon, lat, sec }, i) => ({ name, lon, lat, sec, d: r.legEnds[i] })), ...kept], departAt: S.nav ? null : old?.departAt ?? null, stayFrom: S.nav ? null : old?.stayFrom ?? null, hold: null, tpl: old && old.to.lon === to.lon && old.to.lat === to.lat ? old.tpl : null };
   S.samples = list.find(x => x.route === r)?.pts ?? [];
   setRoute(r, S.trip.stops.filter(s => !s.kind));
   if (kept.length) applyStops();

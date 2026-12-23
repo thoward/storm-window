@@ -164,3 +164,4 @@ body:has(#radarTag:not([hidden])) { --tag: 40px; }
 .msgs .chips { display: flex; margin: 6px 0 2px; } .msgs .chips button { background: var(--bg); }
 .meter { display: block; height: 6px; border-radius: 3px; background: var(--btn); margin-top: 6px; } .meter i { display: block; height: 100%; border-radius: 3px; background: var(--s1); } .s0 .meter i { background: var(--s0); } .s2 .meter i { background: var(--s2); } .s3 .meter i { background: var(--s3); } .s4 .meter i { background: var(--s4); }
 .go { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; } .day { padding: 4px 0 12px; } #sName, #kName { width: 100%; }
+summary { padding: 14px 0; font-weight: 600; cursor: pointer; }

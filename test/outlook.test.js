@@ -33,3 +33,10 @@ test('joined legs line up, with a night between and a morning start', async () =
   assert.equal(overnight(20 * 3600, { h: 7, off: 0 }), 11 * 3600); assert.equal(overnight(3 * 3600, { h: 7, off: 0 }), 6 * 3600); assert.equal(overnight(20 * 3600, { h: 7, off: -7 * 3600 }), 18 * 3600); assert.equal(overnight(9.5 * 3600, { h: 7, off: 0 }), 6 * 3600);
   const s = schedule(j.route, { start: 10 * 3600, stops: [{ d: 800e3, sec: 1, wake: { h: 7, off: 0 } }] }); assert.equal(s.rests[0].to % 86400, 7 * 3600);
 });
+
+test('recent trips: no duplicates of saved or recent ones, and old ones expire', async () => {
+  const { tidyRecent: remember } = await import('../lib/outlook.js'), t = (n, on = true) => ({ to: { lon: 1, lat: 1 }, route, stops: [{ name: n, d: 5, sec: 60, on }] }), x = (id, n, at) => ({ id, at, trip: t(n) }), day = 86400;
+  assert.deepEqual(remember([x('a', 'A', 100 * day)], [], x('b', 'A', 101 * day), 101 * day).map(r => r.id), ['b']);
+  assert.deepEqual(remember([], [x('s', 'A', 0)], x('b', 'A', 0), 0), []); assert.equal(remember([], [x('s', 'A', 0)], { id: 'c', at: 0, trip: t('A', false) }, 0).length, 1);
+  assert.deepEqual(remember([x('new', 'N', 50 * day), x('old', 'O', 0)], [], null, 61 * day).map(r => r.id), ['new']);
+});
