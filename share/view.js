@@ -13,7 +13,7 @@ $('center').onclick = () => { follow = true; go(true); };
 function go(near) { if (here && follow) map.easeTo({ center: [here.lon, here.lat], zoom: near || first ? (here.area ? 8.5 : 10) : map.getZoom(), duration: first ? 0 : 900 }); if (here) first = false; }
 function draw() {
   if (!line) return; const f = (l, color) => ({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: l } });
-  if (ready) map.getSource('route').setData({ type: 'FeatureCollection', features: [line.trail?.length > 1 && f(line.trail, GRAY), line.line?.length > 1 && f(line.line, GRAY), ...(line.road ?? []).map(s => f(s.line, s.sev === null ? '#7aa7e0' : COLOR[s.sev]))].filter(Boolean) });
+  if (ready) map.getSource('route').setData({ type: 'FeatureCollection', features: [line.trail?.length > 1 && f(line.trail, GRAY), line.line?.length > 1 && f(line.line, GRAY), ...[...(line.days ?? []).flatMap(d => d.road ?? []), ...(line.road ?? [])].map(s => f(s.line, s.sev === null ? '#7aa7e0' : COLOR[s.sev]))].filter(Boolean) });
   tags(); trip();
 }
 // ---- rain and snow, from the same radar the driver sees ----
@@ -24,7 +24,7 @@ function radar() {
   map.addSource('radar', { type: 'raster', tileSize: 256, minzoom: 3, maxzoom: 8, tiles: [`${location.origin}${base}/radar/{z}/{x}/{y}?v=${Math.floor(rainAt / 300)}`], attribution: 'Radar: NWS via Iowa State' }); map.addLayer({ id: 'radar', type: 'raster', source: 'radar', paint: { 'raster-opacity': 0.55 } }, 'route');
 }
 $('radar').onclick = () => { rain = !rain; radar(); };
-$('whole').onclick = () => { const all = [...(line?.trail ?? []), ...(line?.line ?? [])]; if (!all.length) return; follow = false; const xs = all.map(p => p[0]), ys = all.map(p => p[1]), wide = innerWidth >= 800; map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: wide ? 60 : { top: 150, bottom: 30, left: 40, right: 70 } }); };
+$('whole').onclick = () => { const all = [...(line?.trail ?? []), ...(line?.line ?? []), ...(line?.days ?? []).flatMap(d => (d.road ?? []).flatMap(s => s.line))]; if (!all.length) return; follow = false; const xs = all.map(p => p[0]), ys = all.map(p => p[1]), wide = innerWidth >= 800; map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: wide ? 60 : { top: 150, bottom: 30, left: 40, right: 70 } }); };
 // ---- labels: stops first, then trouble, then ordinary weather, wherever there's room ----
 let marks = [];
 const deg = t => t === null ? '' : `${Math.round(t)}°`, icon = k => ICON[k] ?? '📍';
@@ -34,23 +34,38 @@ function tags() {
     const at = map.project([p.lon, p.lat]), w = text.length * 7.5 + 20; if (at.x < -40 || at.y < -20 || at.x > box.width + 40 || at.y > box.height + 20 || used.some(u => Math.abs(u.x - at.x) < (u.w + w) / 2 && Math.abs(u.y - at.y) < 28)) return; used.push({ x: at.x, y: at.y, w });
     const e = document.createElement('div'); e.className = `tag ${cls}`; e.textContent = text; marks.push(new maplibregl.Marker({ element: e, anchor: 'bottom', offset: [0, -6] }).setLngLat([p.lon, p.lat]).addTo(map));
   };
-  for (const s of line.stops ?? []) add(s, `${s.night ? '😴' : icon(s.kind)} ${s.name || s.town}${s.at ? ` ${clock(s.at)}` : ''}`);
-  for (const r of line.risks ?? []) add(r, `${r.icon} ${r.text}`, `r${r.sev}`);
+  const later = (line.days ?? []).filter(d => d.state === 'next'), every = k => [...(line[k] ?? []), ...later.flatMap(d => d[k] ?? [])];
+  for (const d of later) { const p = d.road?.[0]?.line[0]; if (p) add({ lon: p[0], lat: p[1] }, `🌙 ${d.from}`); } const last = later.at(-1)?.road?.at(-1)?.line.at(-1) ?? line.line?.at(-1); if (last) add({ lon: last[0], lat: last[1] }, `🏁 ${later.at(-1)?.to ?? line.to}`);
+  for (const s of every('stops')) add(s, `${s.night ? '😴' : icon(s.kind)} ${s.name || s.town}${s.at ? ` ${clock(s.at)}` : ''}`);
+  for (const r of every('risks')) add(r, `${r.icon} ${r.text}`, `r${r.sev}`);
   for (const b of line.been ?? []) add(b, `✓ ${b.name || b.town}`, 'past');
-  for (const w of line.wx ?? []) add(w, `${w.icon} ${deg(w.temp)}`);
+  for (const w of every('wx')) add(w, `${w.icon} ${deg(w.temp)}`);
 }
 map.on('moveend', tags);
 // ---- the whole trip as a list ----
 const long = s => s < 5400 ? `${Math.max(1, Math.round(s / 60))} min` : `${+(s / 3600).toFixed(1)} h`;
+const opened = new Map();
 function trip() {
   const out = [], head = t => { const h = document.createElement('h3'); h.textContent = t; out.push(h); };
   const row = (ic, title, sub, p) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'item'; const i = document.createElement('span'), t = document.createElement('span'), n = document.createElement('b'), s = document.createElement('span'); i.className = 'ic'; i.textContent = ic; n.textContent = title; s.textContent = sub; t.append(n, s); b.append(i, t); if (p) b.onclick = () => { follow = false; map.easeTo({ center: [p.lon, p.lat], zoom: 9 }); }; else b.disabled = true; out.push(b); };
-  if (line.been?.length) { head('Where they\'ve been'); for (const b of line.been) row('✓', b.name || b.town, [b.name && b.town, clock(b.from), b.to - b.from >= 300 && `stopped ${long(b.to - b.from)}`].filter(Boolean).join(' · '), b); }
-  const next = [...(line.stops ?? []).map(s => ({ t: s.at ?? 0, go: () => row(s.night ? '😴' : icon(s.kind), s.name || (s.night ? `Overnight near ${s.town}` : s.town), [s.name && s.town, s.at && clock(s.at), s.sec && `for ${long(s.sec)}`].filter(Boolean).join(' · '), s) })), ...(line.risks ?? []).map(r => ({ t: r.at ?? 0, go: () => row(r.icon, r.text, [r.town, r.at && clock(r.at), r.len > 1600 && `for ${mi(r.len)}`].filter(Boolean).join(' · '), r) }))].sort((a, b) => a.t - b.t);
-  if (next.length) { head('Coming up'); next.forEach(n => n.go()); }
-  if (here?.arrive && line.to) row('🏁', line.to, `about ${clock(here.arrive)}`);
-  if (line.roads?.length) { head('What road crews report'); for (const r of line.roads) row(r.sev >= 4 ? '⛔' : '⚠️', r.text, [r.road, r.town].filter(Boolean).join(' · ')); }
-  if (line.wx?.length) { head('Weather when they get there'); for (const w of line.wx) row(w.icon, `${w.town || 'On the road'}${w.temp === null ? '' : `, ${deg(w.temp)}F`}`, [w.text, w.at && clock(w.at)].filter(Boolean).join(' · '), w); }
+  const days = line.days ?? [], cur = days.findIndex(d => d.state === 'now'), day = t => t ? new Date(t * 1000).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : '', gone = l => { for (const b of l) row('✓', b.name || b.town, [b.name && b.town, clock(b.from), b.to - b.from >= 300 && `stopped ${long(b.to - b.from)}`].filter(Boolean).join(' · '), b); };
+  const plan = x => {
+    [...(x.stops ?? []).map(s => ({ t: s.at ?? 0, go: () => row(s.night ? '😴' : icon(s.kind), s.name || (s.night ? `Overnight near ${s.town}` : s.town), [s.name && s.town, s.at && clock(s.at), s.sec && `for ${long(s.sec)}`].filter(Boolean).join(' · '), s) })), ...(x.risks ?? []).map(r => ({ t: r.at ?? 0, go: () => row(r.icon, r.text, [r.town, r.at && clock(r.at), r.len > 1600 && `for ${mi(r.len)}`].filter(Boolean).join(' · '), r) }))].sort((a, b) => a.t - b.t).forEach(n => n.go());
+  };
+  const weather = x => { if (x.wx?.length) { head('Weather when they get there'); for (const w of x.wx) row(w.icon, `${w.town || 'On the road'}${w.temp === null ? '' : `, ${deg(w.temp)}F`}`, [w.text, w.at && clock(w.at)].filter(Boolean).join(' · '), w); } };
+  const today = () => { plan(line); if (here?.arrive && line.to) row('🏁', line.to, `about ${clock(here.arrive)}`); if (line.roads?.length) { head('What road crews report'); for (const r of line.roads) row(r.sev >= 4 ? '⛔' : '⚠️', r.text, [r.road, r.town].filter(Boolean).join(' · ')); } weather(line); };
+  if (days.length > 1) {
+    const cut = i => days[i]?.start ?? Infinity; let from = 0;
+    days.forEach((d, i) => {
+      const upto = i <= cur || d.state === 'done' ? cut(i + 1) : 0, end = d.state === 'done' && d.end ? d.end + 1 : upto, l = (line.been ?? []).filter(b => b.from >= from && b.from < Math.max(end, from)); if (d.state !== 'next') from = Math.max(end, from);
+      const box = document.createElement('details'), sum = document.createElement('summary'), t = document.createElement('b'), n = document.createElement('span'); box.open = opened.has(i) ? opened.get(i) : d.state === 'now'; box.ontoggle = () => opened.set(i, box.open);
+      t.textContent = `Day ${i + 1}${d.state === 'now' ? ' · today' : d.state === 'done' ? ' ✓' : ''}: ${d.from} → ${d.to}`; n.textContent = [day(d.start ?? d.end), mi(d.dist), d.state === 'done' ? d.end && `arrived ${clock(d.end)}` : d.end && `arriving about ${clock(d.state === 'now' && here?.arrive ? here.arrive : d.end)}`].filter(Boolean).join(' · '); sum.append(t, n); box.append(sum);
+      const keep = out.length; if (d.state !== 'next') gone(l); if (d.state === 'now') { if (l.length) head('Coming up'); today(); } if (d.state === 'next') { plan(d); if (d.sev === null) head('No forecast yet'); weather(d); } const mine = out.splice(keep); if (!mine.length) { const p = document.createElement('p'); p.textContent = 'No stops noted.'; mine.push(p); } box.append(...mine); out.push(box);
+    });
+  } else {
+    if (line.been?.length) { head('Where they\'ve been'); gone(line.been); }
+    const k = out.length; head('Coming up'); today(); if (out.length === k + 1) out.pop();
+  }
   if (!out.length) head('Details show up once they start driving.');
   const top = $('trip').scrollTop; $('list').replaceChildren(...out); $('trip').scrollTop = top;
 }
@@ -73,6 +88,7 @@ function text(s) {
   $('where').textContent = `${[h.moving && !old && h.mph !== null && `${Math.round(h.mph)} mph`, h.temp !== null && `${h.icon} ${Math.round(h.temp)}°F${h.wx ? `, ${h.wx.toLowerCase()}` : ''}`, h.elev && `${Math.round(h.elev / 10) * 10} ft up`].filter(Boolean).join(' · ')}${old ? ` · last heard from ${span(now() - h.t)}, probably no signal or the app is closed` : ` · updated ${span(now() - h.t)}`}`;
   $('hazard').hidden = !h.hazard || h.sev < 2; $('hazard').textContent = h.hazard;
   $('facts').innerHTML = '<b></b> <span></span>'; $('facts').firstChild.textContent = h.arrive ? `Arriving ${line?.to ? `in ${line.to} ` : ''}about ${clock(h.arrive)}` : ''; $('facts').lastChild.textContent = h.left ? `${mi(h.left)} to go · your local time` : '';
+  const ds = line?.days ?? [], di = ds.findIndex(d => d.state === 'now'), fin = ds.at(-1); $('leg').textContent = ds.length > 1 ? `${di >= 0 ? `Day ${di + 1} of ${ds.length}` : `${ds.filter(d => d.state === 'done').length} of ${ds.length} days done`}${fin?.end && di !== ds.length - 1 ? ` · ${fin.to} about ${new Date(fin.end * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric' })}` : ''}` : '';
   $('stops').textContent = h.next.length ? `Next: ${h.next.slice(0, 3).map(n => `${k[n.kind] ?? '📍'} ${n.town}${n.at ? ` ${clock(n.at)}` : ''}`).join(' · ')}` : '';
 }
 function show(list, quiet) { for (const m of list) { if (m.id <= last) continue; last = m.id; const p = document.createElement('p'); p.textContent = m.text; if (!m.me) p.className = 'mine'; if (only(m.text)) { p.classList.add('big'); if (!quiet) fly(m.text); } if (m.tip) p.dataset.tip = m.id; p.title = clock(m.t); $('msgs').append(p); } if (list.length) $('msgs').scrollTop = 1e9; }

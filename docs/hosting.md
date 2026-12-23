@@ -55,6 +55,7 @@ Update this table with what's learned once Cloudflare works.
 | File in `data/` | What it is | Must sync? |
 |---|---|---|
 | `trip.json` | Current trip | Yes |
+| `days.json` | The days of the current trip | Yes |
 | `saved.json` | Saved and recent trips | Yes |
 | `fuel.json`, `fuel/*.jpg` | Fuel log and photos | Yes |
 | `track.jsonl` | Drive log: location history | Yes |

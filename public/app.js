@@ -1,6 +1,7 @@
 import * as P from '/lib/plan.js';
 import * as O from '/lib/outlook.js';
 import * as F from '/lib/fuel.js';
+import * as Y from '/lib/days.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
 
@@ -41,6 +42,7 @@ const store = {
   get: k => caches?.open('state').then(c => c.match('/state/' + k)).then(r => r?.json()).catch(() => null),
 };
 function saveTrip() {
+  if (S.editDay) { clearTimeout(editTimer); editTimer = setTimeout(() => flushDay().catch(e => notice(`That change hasn't saved: ${e.message}`)), 800); return; }
   if (qs.has('sim')) return;
   store.put('trip', S.trip); api('/api/trip', S.trip).catch(() => {});
 }
@@ -126,7 +128,7 @@ function compute() {
   if (!S.nav && S.trip.departAt > now()) S.trip.stayFrom ??= now(); // 0 means: they told us how long since they slept
   const o = options(), sched = P.schedule(route(), o), pts = P.alongRoute(S.samples, sched);
   const advice = S.samples.some(s => s.wx) ? P.holdAdvice(route(), S.samples, options({ noHold: true })) : null;
-  const ideas = S.samples.some(s => s.wx) && S.pois.length ? P.planStops(route(), S.samples, o, S.pois, { tank: S.set.tank * MI, sinceFuel: used.fuel, sinceSleep: rested() ? 0 : used.sleep, open: suits, sinceMeal: used.meal, food: S.food }, o.holds ? null : advice) : { stops: [], gaps: [] };
+  const ideas = S.samples.some(s => s.wx) && S.pois.length ? P.planStops(route(), S.samples, o, S.pois, { tank: S.set.tank * MI, sinceFuel: S.editDay ? 0 : used.fuel, sinceSleep: rested() || S.editDay ? 0 : used.sleep, open: suits, sinceMeal: S.editDay ? 0 : used.meal, food: S.food }, o.holds ? null : advice) : { stops: [], gaps: [] };
   S.plan = { o, sched, suggested: ideas.stops, gaps: ideas.gaps, pts, zones: P.zones(pts), storm: P.nextStorm(pts, sched), advice };
   checkHours(); mealHours(); render();
 }
@@ -562,7 +564,7 @@ function renderCard() {
 $('card').onclick = () => { if (S.scrub !== null) { setScrub(null); camera(); } else openTab(S.plan?.advice?.best ? 'stops' : 'ahead'); };
 
 function renderButtons() {
-  $('bGo').textContent = 'Start'; $('bGo').disabled = !route();
+  $('bGo').textContent = S.editDay ? '← Today' : 'Start'; $('bGo').disabled = !route() && !S.editDay;
   $('bRange').textContent = S.range === Infinity ? 'Trip' : `${S.range} h`;
   $('bView').className = S.nav && S.view !== 'drive' ? 'on' : '';
   document.body.classList.toggle('nav', S.nav); document.body.classList.toggle('look', S.scrub !== null);
@@ -576,7 +578,7 @@ function showMenu(on) { $('menu').hidden = !on; $('bMenu').setAttribute('aria-ex
 function renderMenu() {
   const ago = t => t ? (now() - t < 90 ? 'just now' : `${span(now() - t)} ago`) : 'not yet', b = (id, icon, label, on) => `<button type="button" data-m="${id}" ${on === undefined ? '' : `aria-pressed="${on}"`}><i>${icon}</i>${label}</button>`;
   $('menu').innerHTML = (S.nav ? `<div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}${S.set.sights ? b('sights', '🔭', 'Sights') : ''}</div>` : '')
-    + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}${b('fuel', '⛽', 'Fuel log')}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
+    + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}${b('days', '📅', 'Days')}${b('fuel', '⛽', 'Fuel log')}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
     + (S.nav ? `<div class="tiles small">${b('ahead', '', 'Ahead')}${b('stops', '', 'Stops')}${b('routes', '', 'Routes')}${b('settings', '', 'Setup')}${b('end', '', 'End trip')}</div>` : '')
     + `<button type="button" class="fresh" data-m="about">Forecast ${ago(S.wxAt)} · warnings ${ago(S.alertsAt)}<u>About the data</u></button>`;
   $('menu').querySelectorAll('[data-m]').forEach(x => x.onclick = () => {
@@ -605,7 +607,8 @@ function render() {
   renderButtons();
   const r = route(), w = $('where');
   w.hidden = S.nav;
-  w.innerHTML = r ? `${esc(S.trip.to.name)}<small>${esc(r.label)} · ${miles(r.dist)} · tap to change</small>` : 'Where are you headed?<small>Tap to plan a trip</small>';
+  const dn = S.days?.days.findIndex(d => d.id === S.trip?.day) ?? -1;
+  w.innerHTML = r ? `${esc(S.trip.to.name)}<small>${dn >= 0 && S.days.days.length > 1 ? `${S.editDay ? 'Planning day' : 'Day'} ${dn + 1} of ${S.days.days.length} · ` : ''}${esc(r.label)} · ${miles(r.dist)} · tap to change</small>` : 'Where are you headed?<small>Tap to plan a trip</small>';
   if (S.plan) {
     const s = S.plan.sched, left = r.dist - s.d0;
     $('eta').innerHTML = `<b>Arrive ${clock(s.arrive, r.dist)}</b><span>${!S.nav && S.trip.departAt > now() ? `Leave ${clock(S.trip.departAt, 0)} · ` : ''}${miles(left)}${s.rests.length && !S.nav ? ` · ${s.rests.length} stop${s.rests.length > 1 ? 's' : ''}` : ''}${P.longestDrive(s) > 10.6 * 3600 ? ` · <em>${Math.round(P.longestDrive(s) / 3600)} h no sleep</em>` : ''}${S.wxAt && now() - S.wxAt > 3 * 3600 + 900 ? ` · forecast ${span(now() - S.wxAt)} old` : ''}</span>`;
@@ -614,7 +617,7 @@ function render() {
 }
 
 // ---- sheets ----
-const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', fuel: 'Fuel log' };
+const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', fuel: 'Fuel log', days: 'Days' };
 function openTab(t) { if (S.tab !== t) showMenu(false); S.open = null; S.tab = S.tab === t ? null : t; $('sheet').hidden = !S.tab; if (S.tab) { document.activeElement?.blur(); renderTab(); $('sheet').scrollTop = 0; } renderButtons(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || b.dataset.tab === 'settings' ? b.dataset.tab : 'plan'));
 $('sheetClose').onclick = () => openTab(S.tab);
@@ -630,7 +633,8 @@ const TABS = {
       + (draft.from ? '<button class="wide" id="here">Start from my location instead</button>' : S.gps ? '' : `<p class="dim" id="gpsNote">${esc(gpsProblem || 'Finding you…')}</p><button class="wide" id="here">Try location again</button>`)
       + draft.stops.map((s, i) => `<div class="row"><span class="grow"><small>Stop ${i + 1}</small><b>${esc(s.name)}</b></span><select data-dwell="${i}" aria-label="Time at ${esc(s.name)}">${[[900, '15 min'], [1800, '30 min'], [3600, '1 hour'], [7200, '2 hours'], [14400, '4 hours'], [36000, '10 hours'], [86400, '1 day']].map(([v, l]) => `<option value="${v}" ${v === s.sec ? 'selected' : ''}>${l}</option>`).join('')}</select><button data-drop="${i}" aria-label="Remove ${esc(s.name)}">✕</button></div>`).join('')
       + row('To', draft.to, 'to')
-      + '<button class="wide" data-pick="stop">Add a stop</button><button class="primary" id="go">Find routes</button>' + (route() ? `<h3>Keep going</h3><p class="dim"><small>Adds a leg to the current trip. You\'d sleep in ${esc(S.trip.to.name)} and leave at 7 AM, which you can change under Stops.</small></p><button class="wide" data-pick="leg">Add a leg after ${esc(S.trip.to.name)}</button>` : '') + '<button class="wide" id="saved">Saved trips</button>';
+      + '<button class="wide" data-pick="stop">Add a stop</button><button class="primary" id="go">Find routes</button>' + (route() ? `<h3>Keep going</h3><p class="dim"><small>Adds another day, starting where the trip ends now. You\'d leave at 7 AM, which you can change.</small></p><button class="wide" data-pick="leg">Add a day after ${esc(S.days?.days.at(-1)?.toName ?? S.trip.to.name)}</button><button class="wide" data-goto="days">See all days</button>` : '') + '<button class="wide" id="saved">Saved trips</button>';
+    const gd = box.querySelector('[data-goto]'); if (gd) gd.onclick = () => openTab('days');
     box.querySelector('#saved').onclick = () => { S.look = null; openTab('saved'); };
     box.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => search(box, b.dataset.pick));
     box.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => { draft.stops.splice(+b.dataset.drop, 1); renderTab(); });
@@ -671,7 +675,7 @@ const TABS = {
       + (a?.storm ? `<p><b>${esc(a.storm.worst.w?.label ?? 'Severe weather')}</b> near ${esc(a.storm.from.town ?? '')} at ${clock(a.storm.from.t, a.storm.from.d)}. ${a.best ? `Stopping about ${span(a.best.min * 60)} before it avoids the worst.` : a.worsens ? 'Waiting makes it worse.' : 'A wait of up to 5 hours doesn\'t clear it; try a longer stop below.'}</p>` : '')
       + (S.trip.hold && S.plan.o.holds ? '<button class="wide" id="unhold">Cancel the planned wait</button>' : '')
       + '<h3>In your trip</h3>' + (mine.length ? mine.map((s, i) => `<div class="row"><input type="checkbox" data-on="${i}" ${s.on === false ? '' : 'checked'} aria-label="Include ${esc(s.name)}"><button class="bare grow" data-mine="${i}"><b>${esc(s.name)}</b><small>${esc(s.town ?? '')}${s.town ? ' · ' : ''}${s.on === false ? `Skipped · ${span(s.sec)} if included` : `${clock(sched.eta(s.d), s.d)}, ${s.wake != null ? `sleep, leave ${clock(sched.rests.find(x => x.ref === s)?.to ?? 0, s.d)}` : `stay ${span(s.sec)}`}${s.kind && hoursAt(s, sched.eta(s.d)).open === false ? ` · ⚠️ ${hrs(s)}` : ''}`}</small></button><span class="t">${s.on === false ? '' : wx(s, sched.eta(s.d))}</span></div>`).join('') : '<p class="dim">No stops. Your arrival time is driving time only.</p>')
-      + `<h3>Suggested</h3><div class="pair"><label>Since fill-up<select id="uf">${[...new Set([0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, fm])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} mi` : 'Just filled', fm)).join('')}</select></label><label>Driving since sleep<select id="us">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, sh])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just slept', sh)).join('')}</select></label><label>Driving since a meal<select id="um">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, em])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just ate', em)).join('')}</select></label></div>`
+      + `<h3>Suggested</h3><div class="pair" ${S.editDay ? 'hidden' : ''}><label>Since fill-up<select id="uf">${[...new Set([0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, fm])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} mi` : 'Just filled', fm)).join('')}</select></label><label>Driving since sleep<select id="us">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, sh])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just slept', sh)).join('')}</select></label><label>Driving since a meal<select id="um">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, em])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just ate', em)).join('')}</select></label></div>`
       + (S.poisFor === route().id ? S.plan.gaps : []).map(g => `<p class="warn">⛽ ${gapText(g, sched.d0)}</p>`).join('')
       + (suggested.length ? suggested.map((x, i) => row(x.why === 'meal' ? { kind: 'food', name: `Meal in ${x.poi.town || townAt(x.poi.d)}` } : x.poi, i, 'data-sug', `${span(x.min * 60)}<small>${clock(x.at, x.poi.d)}</small>`, (x.why === 'meal' ? [miles(x.poi.d - sched.d0), `${eats(spotOf(x.poi)).length} places likely open`, mealBy(x.poi), `top pick: ${esc(x.poi.name)}`] : [WHY[x.why], esc(x.poi.town ?? ''), miles(x.poi.d - sched.d0), hoursAt(x.poi, x.at).text]).filter(Boolean).join(' · '))).join('') + `<button class="primary" id="addAll">Add all ${suggested.length}</button><p class="dim"><small>You can change or skip each one afterwards.</small></p>` : '<p class="dim">Nothing more needed for fuel or sleep.</p>')
       + `<h3>All stops ahead</h3><div class="chips">${[['all', 'All'], ['truck', 'Truck stops'], ['rest', 'Rest areas'], ['food', 'Food'], ['sight', '🔭 Sights']].map(([k, l]) => `<button data-kind="${k}" aria-pressed="${S.kind === k}">${l}</button>`).join('')}</div>`
@@ -763,6 +767,19 @@ const TABS = {
     box.querySelectorAll('[data-look]').forEach(b => b.onclick = () => openLook([...v.trips, ...v.recent].find(x => x.id === b.dataset.look)));
     const s = box.querySelector('#sSave'); if (s) s.onclick = () => api('/api/saved', { do: 'save', name: box.querySelector('#sName').value, trip: S.trip }, 15e3).then(j => { S.savedList = j; notice('Trip saved.'); document.activeElement?.blur(); renderTab(); }, e => notice(`That didn't save: ${e.message}`));
   },
+  days(box) {
+    const v = S.days; if (!v) { box.innerHTML = '<p>Loading…</p>'; loadDays().then(() => { if (!S.days && S.tab === 'days') box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; }); return; }
+    const parked = (S.gps?.speed ?? 0) <= 2.5, T = (t, off) => t ? new Date((t + (off ?? -new Date().getTimezoneOffset() * 60)) * 1000).toLocaleString([], { timeZone: 'UTC', weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '?', end = v.days.at(-1), hours = d => [...new Set([5, 6, 7, 8, 9, 10, 11, 12, d.wake])].sort((a, b) => a - b).map(h => `<option value="${h}" ${h === d.wake ? 'selected' : ''}>${Math.floor((h + 11) % 12) + 1}${h % 1 ? `:${String(Math.round(h % 1 * 60)).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}</option>`).join('');
+    const total = v.days.reduce((a, d) => a + d.dist, 0), dayRow = (d, i) => `<div class="day ${d.state} s${d.sev ?? 0}"><span class="ic">${DAY_ICON[d.state]}</span><div class="grow"><b>Day ${i + 1}${d.state === 'now' ? ' · today' : ''}</b><p>${esc(d.from)} → ${esc(d.to)}</p><small>${[miles(d.dist), d.state === 'done' ? d.end && `arrived ${T(d.end)}` : d.state === 'now' ? `arrive about ${T(d.end)}` : `${T(d.start, d.off)} to ${T(d.end, d.endOff)}`, d.stops && `${d.stops} stop${d.stops === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</small>${d.state === 'next' ? `<small>${d.sev === null ? 'No forecast yet' : d.sev < 1 ? 'Clear road expected' : `${d.worst.icon} ${esc(d.worst.text)}${d.worst.town ? ` near ${esc(d.worst.town)}` : ''}`}</small>` : ''}${d.gap ? `<small>Starts ${miles(d.gap)} from where day ${i} ends</small>` : ''}
+      ${d.state === 'next' && parked ? `<label class="f">Leave at<select data-wake="${d.id}">${hours(d)}</select></label><div class="chips"><button data-work="${d.id}">Plan this day</button>${i === v.cur + 1 && !S.nav && !S.editDay ? `<button data-start="${d.id}">Drive this next</button>` : ''}<button data-drop="${d.id}" aria-label="Remove day ${i + 1}">Remove</button></div>` : ''}${d.state === 'now' && !d.end ? '' : ''}</div></div>`;
+    box.innerHTML = (S.editDay ? `<p>You're planning ${esc(S.editDay.label)}.</p><button class="primary" id="dBack">Back to today</button>` : '') + (v.days.length ? `<p><b>Day ${v.cur + 1} of ${v.days.length}</b> · ${miles(total)} in all${end.end ? ` · ${esc(end.to)} about ${T(end.end, end.endOff)}` : ''}</p>${v.days.map(dayRow).join('')}${parked ? '' : '<p class="dim">You can change other days once you\'re parked.</p>'}` : '<p>Split a long trip into days. The route you have now becomes day 1.</p>')
+      + (parked && route() && !S.editDay ? `<h3>Add a day</h3><button class="wide" id="dAdd">Choose where to go next</button>${S.savedList?.trips.length ? `<label class="f">Or a saved route<select id="dSaved"><option value="">Choose</option>${S.savedList.trips.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}${v.days.length && v.days[v.cur]?.state === 'now' && !S.nav ? '<button class="wide" id="dDone">I\'m done driving for today</button>' : ''}` : '');
+    const q = s => box.querySelector(s), all = (s, f) => box.querySelectorAll(s).forEach(f), n = id => `day ${v.days.findIndex(d => d.id === id) + 1}`, go = b => daySend(b).then(() => { if (S.tab === 'days') renderTab(); }, e => notice(`That didn't work: ${e.message}`));
+    all('[data-wake]', s => s.onchange = () => { s.blur(); go({ do: 'wake', id: s.dataset.wake, wake: +s.value }); }); all('[data-work]', b => b.onclick = () => workOn(b.dataset.work, n(b.dataset.work))); all('[data-start]', b => b.onclick = () => startDay(b.dataset.start, n(b.dataset.start).replace('d', 'D')));
+    all('[data-drop]', b => b.onclick = () => { if (b.dataset.sure) go({ do: 'drop', id: b.dataset.drop }); else { b.dataset.sure = 1; b.textContent = 'Remove it?'; } });
+    if (q('#dBack')) q('#dBack').onclick = backToToday; if (q('#dDone')) q('#dDone').onclick = () => go({ do: 'done', id: v.days[v.cur].id }); if (q('#dAdd')) q('#dAdd').onclick = () => { S.tab = null; openTab('plan'); $('sheetBody').querySelector('[data-pick=leg]')?.click(); };
+    if (q('#dSaved')) q('#dSaved').onchange = e => { if (e.target.value) { e.target.blur(); go({ do: 'add', saved: e.target.value }); } }; if (!S.savedList) api('/api/saved', undefined, 10e3).then(j => { S.savedList = j; if (S.tab === 'days') renderTab(); }, () => {});
+  },
   fuel(box) {
     const v = S.fuel, f = S.fill ??= newFill(); if (!v) { box.innerHTML = '<p>Loading…</p>'; loadFuel().then(ok => { if (S.tab === 'fuel') ok ? renderTab() : box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; }); return; }
     const all = v.list.concat(fuelQ.filter(q => !v.list.some(x => x.id === q.id))), names = [...new Set([...all].sort((a, b) => b.t - a.t).map(e => e.trip))], cur = S.fuelTrip ?? v.trip, log = F.fillGaps(all.filter(e => e.trip === cur), { tank: S.set.tank }).sort((a, b) => b.t - a.t), s = F.summary(log), ab = (on, x) => x && (on ? `≈ ${x}` : x), seg = new Map(F.tanks(log).map(x => [x.id, x]));
@@ -800,22 +817,22 @@ const TABS = {
       <div class="msgs">${msgs.map(m => `<p class="${m.me ? 'mine' : ''}"><small>${esc(m.me ? `You to ${who(m.share)}` : who(m.share))} · ${clock(m.t, S.nav ? S.d : 0)}</small>${esc(m.text)}${m.tip ? tipButtons(m) : ''}</p>`).join('') || '<p class="dim">Nothing yet.</p>'}</div>
       <div class="chips">${['❤️', '👍', '😂', 'Thanks!', 'Driving, talk later', 'Stopped for a bit'].map(t => `<button data-say="${t}">${t}</button>`).join('')}</div>
       ${moving ? '<p class="dim">Typing comes back when you stop. The buttons above still work.</p>' : `<input id="sayText" maxlength="280" placeholder="Message ${to === 'all' ? 'everyone' : esc(who(to))}" aria-label="Message" value="${esc(S.sayDraft ?? '')}"><button class="wide" id="sayGo">Send</button>`}` : '<p>Send friends a link to follow your trip. They see where you are, where you\'ve been, your route and stops, and the weather and hazards ahead. They can send you messages. They don\'t need an account, and can\'t change anything.</p>')
-      + `<h3>Links</h3>${v.list.map(s => `<div class="row"><span class="grow">${moving ? `<b>${esc(s.who)}</b>` : `<button class="who" data-who="${s.id}" aria-label="Rename ${esc(s.who)}"><b>${esc(s.who)}</b> ✏️</button>`}<small>${till(s)} · ${s.seen ? now() - s.seen < 60 ? 'watching now' : `last looked ${span(now() - s.seen)} ago` : 'not opened yet'}</small></span><button data-link="${s.id}">Send link</button><button data-stop="${s.id}" aria-label="Stop sharing with ${esc(s.who)}">Stop</button></div>`).join('') || ''}
-      ${moving ? '' : `<label class="f">New link for<input id="newWho" maxlength="30" placeholder="Friend's name" value="${esc(S.whoDraft ?? '')}"></label><label class="f">Lasts<select id="newFor"><option value="24">1 day</option><option value="72" selected>3 days</option><option value="168">1 week</option><option value="0">2 months</option></select></label><button class="primary" id="newLink">Make a link</button>
+      + `<h3>Links</h3>${v.list.map(s => `<div class="row"><span class="grow">${moving ? `<b>${esc(s.who)}</b>` : `<button class="who" data-who="${s.id}" aria-label="Rename ${esc(s.who)}"><b>${esc(s.who)}</b> ✏️</button>`}<small>${till(s)} · ${s.seen ? now() - s.seen < 60 ? 'watching now' : `last looked ${span(now() - s.seen)} ago` : 'not opened yet'}</small></span><button data-link="${s.id}">Send link</button><button data-stop="${s.id}" aria-label="Stop sharing with ${esc(s.who)}">Stop</button></div><div class="chips"><button data-show="exact" data-for="${s.id}" aria-pressed="${s.exact}">${s.exact ? '✓ ' : ''}Exact spot</button><button data-show="speed" data-for="${s.id}" aria-pressed="${s.speed}">${s.speed ? '✓ ' : ''}Speed</button></div>`).join('') || ''}
+      ${moving ? '' : `<label class="f">New link for<input id="newWho" maxlength="30" placeholder="Friend's name" value="${esc(S.whoDraft ?? '')}"></label><label class="f">Lasts<select id="newFor"><option value="24">1 day</option><option value="72" selected>3 days</option><option value="168">1 week</option><option value="0">2 months</option></select></label><label class="f">When I'm parked<select id="newExact"><option value="1" ${v.picks.exact ? 'selected' : ''}>Show the exact spot</option><option value="0" ${v.picks.exact ? '' : 'selected'}>Show only the area</option></select></label><label class="f">My speed<select id="newSpeed"><option value="1" ${v.picks.speed ? 'selected' : ''}>Show it</option><option value="0" ${v.picks.speed ? '' : 'selected'}>Don't show it</option></select></label><button class="primary" id="newLink">Make a link</button>
       <h3>What friends see</h3><label class="f">Your name<input id="myName" maxlength="30" value="${esc(v.name)}" placeholder="Your friend"></label>
-      <label class="f">When I'm stopped over 10 minutes<select id="hide"><option value="1" ${v.hide ? 'selected' : ''}>Show only the area</option><option value="0" ${v.hide ? '' : 'selected'}>Show the exact spot</option></select></label>`}
-      ${moving ? '' : `<label class="f">Your speed<select id="spd"><option value="1" ${v.speed === false ? '' : 'selected'}>Show it</option><option value="0" ${v.speed === false ? 'selected' : ''}>Don't show it</option></select></label>${v.been ? '<button class="wide" id="forget">Clear where I\'ve been</button>' : ''}`}
-      <p class="dim"><small>Friends see your whole route, your stops and where you've been. Overnight stops show only the area${v.hide ? '' : ' if you pick "Show only the area"'}. Anyone with a link can use it, so make one per person. "Stop" ends a link at once and deletes its messages.</small></p>`;
+      ${v.been ? '<button class="wide" id="forget">Clear where I\'ve been</button>' : ''}`}
+      <p class="dim"><small>Friends see your whole route, your stops and where you've been. Without "Exact spot", they only see the area once you've been parked 10 minutes, and overnight stops show just the town. Anyone with a link can use it, so make one per person. "Stop" ends a link at once and deletes its messages.</small></p>`;
     const act = async (b, then) => { try { gotShares(await api('/api/shares', b, 15e3)); document.activeElement?.blur(); then?.(); renderTab(); } catch (e) { notice(`That didn't go through: ${e.message}`); } };
     const q = s => box.querySelector(s), all = (s, f) => box.querySelectorAll(s).forEach(f), put = (text, then) => act({ do: 'say', id: to, text }, then);
     all('[data-to]', b => b.onclick = () => { S.shareTo = b.dataset.to; renderTab(); }); all('[data-say]', b => b.onclick = () => put(b.dataset.say)); all('[data-link]', b => b.onclick = () => sendLink(v.list.find(s => s.id === b.dataset.link)));
     all('[data-stop]', b => b.onclick = () => { if (b.dataset.sure) act({ do: 'stop', id: b.dataset.stop }); else { b.dataset.sure = 1; b.textContent = 'Sure?'; } });
     all('[data-tip]', b => b.onclick = () => { const x = tipPlace(v.msgs.find(m => m.id === +b.dataset.tip)); if (x.where === 'near') { loadHours([x.p]); openStop(x.p, x.p.min); } }); all('[data-no]', b => b.onclick = () => tipStatus(+b.dataset.no, 'no').then(() => renderTab()));
     if (q('#sayGo')) { q('#sayText').oninput = e => { S.sayDraft = e.target.value; }; q('#sayGo').onclick = () => S.sayDraft?.trim() && put(S.sayDraft, () => { S.sayDraft = ''; }); }
+    all('[data-show]', b => b.onclick = () => act({ do: 'show', id: b.dataset.for, [b.dataset.show]: b.getAttribute('aria-pressed') !== 'true' }));
     all('[data-who]', b => b.onclick = () => { const i = document.createElement('input'), s = v.list.find(s => s.id === b.dataset.who); i.maxLength = 30; i.value = s.who; i.setAttribute('aria-label', 'Friend\'s name'); i.onkeydown = e => { if (e.key === 'Enter') i.blur(); }; i.onblur = () => { const who = i.value.trim(); if (who && who !== s.who) act({ do: 'rename', id: s.id, who }); else i.replaceWith(b); }; b.replaceWith(i); i.focus(); i.select(); });
     // Saved without redrawing: a redraw here would wipe a half-typed name, or swallow the tap on "Make a link".
     const quiet = b => api('/api/shares', { do: 'set', ...b }, 15e3).then(gotShares).catch(e => notice(`That didn't go through: ${e.message}`));
-    if (q('#newLink')) { q('#newWho').oninput = e => { S.whoDraft = e.target.value; }; q('#newLink').onclick = () => { const who = q('#newWho').value.trim(); if (!who) { q('#newWho').focus(); return notice('Add your friend\'s name first.'); } act({ do: 'add', who, hours: +q('#newFor').value }, () => { S.whoDraft = ''; sendLink(S.share.list.at(-1)); }); }; q('#myName').onchange = e => quiet({ name: e.target.value }); q('#hide').onchange = e => quiet({ hide: e.target.value === '1' }); q('#spd').onchange = e => quiet({ speed: e.target.value === '1' }); const fg = q('#forget'); if (fg) fg.onclick = () => { if (fg.dataset.sure) act({ do: 'forget' }); else { fg.dataset.sure = 1; fg.textContent = 'Clear the trail and past stops?'; } }; }
+    if (q('#newLink')) { q('#newWho').oninput = e => { S.whoDraft = e.target.value; }; q('#newLink').onclick = () => { const who = q('#newWho').value.trim(); if (!who) { q('#newWho').focus(); return notice('Add your friend\'s name first.'); } act({ do: 'add', who, hours: +q('#newFor').value, exact: q('#newExact').value === '1', speed: q('#newSpeed').value === '1' }, () => { S.whoDraft = ''; sendLink(S.share.list.at(-1)); }); }; q('#myName').onchange = e => quiet({ name: e.target.value }); const fg = q('#forget'); if (fg) fg.onclick = () => { if (fg.dataset.sure) act({ do: 'forget' }); else { fg.dataset.sure = 1; fg.textContent = 'Clear the trail and past stops?'; } }; }
     msgSeen = Math.max(msgSeen, v.msgs.at(-1)?.id ?? 0); localStorage.setItem('msgSeen', msgSeen);
     const m = q('.msgs'); if (m) m.scrollTop = 1e9;
   },
@@ -879,7 +896,7 @@ function search(box, key) {
   box.innerHTML = '<input type="search" id="q" placeholder="City, address or place" autocomplete="off" enterkeyhint="search" aria-label="Search for a place"><div id="hits"></div>';
   const q = box.querySelector('#q'), hits = box.querySelector('#hits'); let timer, seq = 0;
   const use = p => {
-    if (key === 'leg') { q.blur(); return void extendTrip(p); }
+    if (key === 'leg') { q.blur(); return void addDay(p); }
     if (key === 'stop') draft.stops.push({ ...p, sec: 1800 }); else draft[key] = p;
     q.blur(); renderTab();
   };
@@ -1063,14 +1080,46 @@ async function saveFill(f) {
 // ---- saved trips, and which day to go ----
 /** Use a route whose stops already know their place along it. */
 function putRoute(r, stops) { S.trip.stops = stops; r.legEnds = [...stops.map(s => s.d), r.dist]; setRoute(r, [...stops]); }
-/** Carry on past the current destination: it becomes an overnight stop. */
-async function extendTrip(to) {
-  const T = S.trip, old = route(); notice(`Adding the drive to ${to.name}…`, 30);
+// ---- the days of a trip: today is what you drive, the others can be worked on while parked ----
+const DAY_ICON = { done: '✓', now: '🚗', next: '📅' }, daySend = (b, ms = 30e3) => api('/api/days', b, ms).then(j => { S.days = j; render(); return j; });
+async function loadDays() {
+  try { S.days = await api('/api/days', undefined, 20e3); } catch { return; }
+  const d = S.days.days[S.days.cur]; if (d && !S.editDay && route() && !S.trip.day && d.loaded) { S.trip.day = d.id; saveTrip(); } if (S.tab === 'days' && !document.activeElement?.matches('#sheet input, #sheet select')) renderTab(); render();
+}
+setTimeout(loadDays, 3000); setInterval(() => { if (!document.hidden) loadDays(); }, 180e3);
+/** A new day, from where the trip ends now. */
+async function addDay(to) {
+  const last = S.days?.days.at(-1); notice(`Finding the way to ${to.name}…`, 30);
   try {
-    const j = await api('/api/route', { from: { lon: T.to.lon, lat: T.to.lat }, to, freeways: !!S.set.freeways }, 60e3); if (route() !== old || S.trip !== T) return notice('The route changed meanwhile. Try again.');
-    const t = O.joinLegs(T, { to, stops: [], route: j.routes[0] }); T.to = to; draft = null; putRoute(t.route, t.stops); S.tab = null; openTab('stops'); if (!S.nav) { S.view = 'overview'; S.range = Infinity; } camera();
-    notice(`${to.name} added: ${miles(j.routes[0].dist)} more, after a night in ${t.stops.findLast(s => s.night).name}.`, 10);
-  } catch (e) { notice(`Can't add that leg: ${e.message}`); }
+    const from = last && last.id !== S.trip?.day ? await api('/api/days', { do: 'load', id: last.id }, 15e3).then(j => j.trip.to) : S.trip.to, start = { name: from.name, lon: from.lon, lat: from.lat };
+    const j = await api('/api/route', { from: start, to, freeways: !!S.set.freeways }, 60e3); await daySend({ do: 'add', trip: { from: start, to, stops: [], route: j.routes[0] } }); draft = null; S.tab = null; openTab('days'); notice(`Added: ${start.name} to ${to.name}, ${miles(j.routes[0].dist)}.`, 8);
+  } catch (e) { notice(`Can't add that day: ${e.message}`); }
+}
+let editTimer = null;
+async function flushDay() { clearTimeout(editTimer); editTimer = null; const t = S.trip, h = t.departAt ? ((t.departAt + offsetAt(0)) % 86400 + 86400) % 86400 / 3600 : undefined; await api('/api/days', { do: 'save', id: S.editDay.id, trip: t, ...(Math.abs(t.departAt - S.editDay.start) > 60 && { wake: h }) }, 20e3); }
+/** Open another day in the planner. Today's route stays on the laptop untouched, and comes back with a reload. */
+async function workOn(id, label) {
+  if ((S.gps?.speed ?? 0) > 2.5) return notice('You can work on other days once you\'re parked.');
+  try {
+    if (S.editDay) await flushDay(); const { trip, start } = await api('/api/days', { do: 'load', id }, 20e3), at = Math.round(start ?? now()); S.nav = false; lock?.release().catch(() => {});
+    S.editDay = { id, label, start: at }; S.trip = { from: trip.from, to: trip.to, stops: trip.stops, avoid: trip.avoid, departAt: at, stayFrom: null, hold: null, day: id };
+    S.samples = []; S.look = null; S.range = Infinity; S.view = 'overview'; draft = null; putRoute(trip.route, trip.stops); S.tab = null; openTab('stops'); camera(); notice(`Planning ${label}. Changes save by themselves.`, 8);
+  } catch (e) { notice(`Can't open that day: ${e.message}`); }
+}
+async function backToToday() { try { if (editTimer) await flushDay(); } catch (e) { if (!backToToday.sure) { backToToday.sure = true; return notice(`Your last change didn't save: ${e.message}. Tap again to go back without it.`, 10); } } location.reload(); }
+/** Make another day the one to drive. */
+async function startDay(id, label) {
+  if (S.nav) return notice('End today\'s drive first.');
+  try {
+    const { trip, start } = await api('/api/days', { do: 'load', id }, 20e3); if (route() && !qs.has('sim')) await keepRecent(); await daySend({ do: 'start', id });
+    S.trip = { from: trip.from, to: trip.to, stops: trip.stops, avoid: trip.avoid, departAt: start > now() ? Math.round(start) : null, stayFrom: null, hold: null, day: id };
+    S.samples = []; S.range = Infinity; S.view = 'overview'; draft = null; putRoute(trip.route, trip.stops); S.tab = null; openTab('depart'); camera(); notice(`${label} is ready. Tap Start when you leave.`, 8); loadDays();
+  } catch (e) { notice(`Can't set up that day: ${e.message}`); }
+}
+/** Arrived: close the day and offer the next one. */
+function dayDone() {
+  const v = S.days, i = v?.days.findIndex(d => d.id === S.trip.day) ?? -1; if (i < 0) return; api('/api/days', { do: 'done', id: S.trip.day }, 15e3).then(j => { S.days = j; render(); }, () => {});
+  const n = v.days[i + 1]; if (n) ask(`Day ${i + 1} done. Next: ${n.to}, ${miles(n.dist)}.`, [['See days', () => { if (S.tab !== 'days') openTab('days'); }]], 300); else notice('That\'s the whole trip. You made it!', 20);
 }
 const keepRecent = () => api('/api/saved', { do: 'recent', trip: S.trip }, 15e3).then(j => { S.savedList = j; }).catch(() => {});
 function openLook(x) { S.look = { ...x }; S.tab = 'saved'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons(); loadLook(S.look); }
@@ -1117,6 +1166,7 @@ function lookDetail(box, k) {
 }
 /** Load a saved trip as the current plan, leaving at time t. What was planned before goes to Recent. */
 async function useSaved(k, t) {
+  if (S.editDay) return notice('Go back to today first.');
   if (S.nav) return notice('End the trip you\'re driving first. It\'ll be kept under Recent.');
   if (!k.id) { openTab('depart'); leaveAt(t); renderTab(); return; }
   try {
@@ -1143,21 +1193,16 @@ async function sendLink(s) {
 let aheadAt = 0;
 /** The whole road ahead for friends' map: colors, weather, trouble, road reports and stops. */
 function roadAhead() {
-  const r = route(); if (!S.nav || !r || !S.plan) return undefined; const { pts, sched, zones } = S.plan, from = Math.max(sched.d0, S.d), segs = []; let a = from;
-  pts.forEach((p, i) => { const end = i === pts.length - 1, b = end ? r.dist : (p.d + pts[i + 1].d) / 2, sev = p.known ? p.sev : null; if (!end && pts[i + 1].sev === p.sev && pts[i + 1].known === p.known) return; if (b > a) segs.push({ a, b, sev }); a = Math.max(a, b); });
-  const wx = []; let next = from + 15 * MI; for (const p of pts) if (p.known && p.w && p.d >= next) { wx.push({ lon: p.lon, lat: p.lat, icon: p.w.icon, temp: p.w.temp == null ? null : p.w.temp * 9 / 5 + 32, at: p.t, text: p.w.label, town: (p.town ?? '').split(',')[0] }); next = p.d + Math.max(35 * MI, (r.dist - from) / 30); }
-  return { id: r.id, segs, wx,
-    risks: zones.filter(z => z.sev >= 2).slice(0, 20).map(z => ({ lon: z.from.lon, lat: z.from.lat, icon: z.icon, sev: z.sev, at: z.from.t, len: Math.max(0, z.toD - z.from.d), text: z.label, town: z.from.town })),
-    roads: S.report.filter(s => s.serious && s.end > S.d).slice(0, 15).map(s => ({ sev: s.level, text: s.text, road: s.road, town: townAt(s.d) })),
-    stops: active().filter(s => !s.at && s.d > S.d).sort((x, y) => x.d - y.d).map(s => ({ lon: s.lon, lat: s.lat, name: s.name, kind: s.kind, town: s.town ?? townAt(s.d), at: sched.eta(s.d), sec: s.sec, night: s.wake != null || s.sec >= 2.5 * 3600 })) };
+  const r = route(); if (!S.nav || !r || !S.plan) return undefined; const { pts, sched } = S.plan;
+  return Y.roadAhead({ route: r, pts, sched, from: Math.max(sched.d0, S.d), stops: active().filter(s => !s.at), townAt, roads: S.report.filter(s => s.serious && s.end > S.d).slice(0, 15).map(s => ({ sev: s.level, text: s.text, road: s.road, town: townAt(s.d) })) });
 }
 async function tellFriends() {
-  if (!S.share) return loadShares(); if (!S.share.list.length || document.hidden || qs.has('sim') && !window.simShare) return;
+  if (!S.share || S.editDay) return loadShares(); if (!S.share.list.length || document.hidden || qs.has('sim') && !window.simShare) return;
   const g = S.gps, r = route(); if (!g || now() - g.t > 60) return loadShares();
   const w = S.plan && P.weatherAt(nearest(S.nav ? S.d : 0)?.wx, now()), x = S.plan?.sched, m = elevation(g.lon, g.lat), z = S.nav && S.plan?.storm, rough = S.nav && r && roughAhead();
   const next = S.nav && x ? active().filter(s => !s.at && s.d > S.d).sort((a, b) => a.d - b.d).slice(0, 4).map(s => ({ kind: s.kind ?? '', town: (s.town ?? townAt(s.d) ?? '').split(',')[0], at: x.eta(s.d) })) : [];
   const full = now() - aheadAt > 55 ? roadAhead() : undefined; if (full) aheadAt = now();
-  try { gotShares(await api('/api/here', { ahead: full, at: active().find(s => s.at)?.name, mph: g.speed == null ? null : g.speed * 2.23694, limit: S.set.detour, t: g.t, lon: g.lon, lat: g.lat, moving: (g.speed ?? 0) > 2.2, brg: car?.brg ?? g.heading, nav: S.nav, paused: !!S.trip?.paused, temp: w ? w.temp * 9 / 5 + 32 : null, wx: w?.label, icon: w?.icon, elev: m === null ? null : m * 3.28084, arrive: S.nav ? x?.arrive : null, left: S.nav && r ? r.dist - S.d : null, hazard: rough ? `${rough.text} ahead` : z ? `${stormName(z)} ahead` : '', sev: rough ? rough.level : z ? z.peak : 0, next }, 12e3)); } catch { /* no signal: friends see how old the last one is */ }
+  try { gotShares(await api('/api/here', { ahead: full, pace: S.set.pace, at: active().find(s => s.at)?.name, mph: g.speed == null ? null : g.speed * 2.23694, limit: S.set.detour, t: g.t, lon: g.lon, lat: g.lat, moving: (g.speed ?? 0) > 2.2, brg: car?.brg ?? g.heading, nav: S.nav, paused: !!S.trip?.paused, temp: w ? w.temp * 9 / 5 + 32 : null, wx: w?.label, icon: w?.icon, elev: m === null ? null : m * 3.28084, arrive: S.nav ? x?.arrive : null, left: S.nav && r ? r.dist - S.d : null, hazard: rough ? `${rough.text} ahead` : z ? `${stormName(z)} ahead` : '', sev: rough ? rough.level : z ? z.peak : 0, next }, 12e3)); } catch { /* no signal: friends see how old the last one is */ }
 }
 setInterval(tellFriends, 15e3); setTimeout(loadShares, 2500); setTimeout(() => loadFuel(), 3500);
 // ---- places friends suggest ----
@@ -1769,6 +1814,7 @@ async function reroute() {
 function onFix(g) {
   const prev = S.gps;
   if (prev && g.heading == null) { const m = P.haversine([prev.lon, prev.lat], [g.lon, g.lat]); g.heading = m > 8 ? P.bearing([prev.lon, prev.lat], [g.lon, g.lat]) : prev.heading; if (g.speed == null) g.speed = m / Math.max(0.5, g.t - prev.t); }
+  if (S.editDay && g.speed > 7) return void backToToday(); // driving again: today's directions matter more
   S.gps = g; S.gpsAt = performance.now(); if (!prev) loadWind();
   if (!S.nav || !route()) me.setLngLat([g.lon, g.lat]).setRotation(g.heading ?? 0); me.addTo(map);
   if (!prev) { if (!route()) camera(); if (S.tab === 'plan' && !$('q')) renderTab(); }
@@ -1789,7 +1835,7 @@ function onFix(g) {
     // Learn how your pace compares with the router's estimate while on the move.
     if (g.speed > 11 && dt > 0 && dt < 20 && S.d > before && S.d - before < 60 * dt) { paceAcc.real += dt; paceAcc.model += P.modelTime(route(), S.d) - P.modelTime(route(), before); }
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
-    if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); return endNav(); }
+    if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
     speakGuidance();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     const w = S.work.find(w => !w.said && w.d - S.d < 2 * MI && w.d > S.d); if (w && g.speed > 13) { w.said = true; say(`${w.closed ? 'Road closure reported' : 'Road work'} in ${spokenMiles(w.d - S.d)}.`); }
@@ -1803,13 +1849,14 @@ let lock = null;
 async function lockScreen() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
 function startNav() {
   if (!S.trip.kept && !qs.has('sim')) { S.trip.kept = true; keepRecent(); }
+  if (S.trip.day && !qs.has('sim')) api('/api/days', { do: 'left', id: S.trip.day }, 15e3).catch(() => {});
   stayed(); S.nav = true; S.trip.nav = true; S.trip.departAt = null; S.view = 'drive'; if (S.range === Infinity) S.range = 12; S.tab = null; $('sheet').hidden = true; said.clear(); halt = null; paceAcc = { model: 0, real: 0 };
   lockScreen(); saveTrip(); say('Starting.');
   if (S.gps) { match(true); if (offCount) { onRoute = false; reroute(); } }
   compute(); refresh(true); camera();
 }
 function endNav() { S.nav = false; if (S.trip) { S.trip.nav = false; S.trip.paused = null; } showMenu(false); S.view = 'overview'; S.d = 0; speeding.over = false; renderGauge(); lock?.release().catch(() => {}); saveTrip(); setScrub(null); compute(); camera(); }
-$('bGo').onclick = () => S.nav ? endNav() : startNav();
+$('bGo').onclick = () => S.editDay ? backToToday() : S.nav ? endNav() : startNav();
 
 let gpsProblem = '';
 const gotFix = ({ coords: c, timestamp }) => {
