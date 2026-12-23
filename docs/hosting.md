@@ -81,7 +81,14 @@ These are recommendations, not decisions.
 
 **Sign-in.** One token per device, checked by both backends (see Peers and switching). Cloudflare Access is less work if only one address is ever used, but its cookie sign-in is a poor fit for calls between addresses.
 
-**Reading photos.** Options, to be tested on real pump photos: Android's on-device text recognition (needs the Android app), or a text reader that runs in the browser. `parsePump` and `parseOdo` in `lib/fuel.js` take plain text lines, so any reader can feed them. Typing the numbers always works.
+**Reading photos.** Best plan: read them in the phone's browser, which works the same with either host and without a signal. (Checked 2026-12-23.)
+
+- **Seven-segment reader:** the matcher in `tools/ocr.swift` (`segments`, `match`) is plain arithmetic on pixels, so it can move to JavaScript. It reads the odometer better than Apple's reader does. It relies on another reader to find where the digits are.
+- **Finding the digits, and a second opinion:** PaddleOCR's PP-OCRv5 mobile models with onnxruntime-web, roughly 20 MB to download once (the runtime is extra). Not tried yet.
+- **If those fall short:** a vision model on Cloudflare Workers AI. It has a free daily allowance (10,000 neurons) and costs money past it, so ask first. Needs a signal.
+- **Not usable now:** Chrome's own text detection is still behind a flag.
+
+`parsePump` and `parseOdo` in `lib/fuel.js` take readings from any of these. Compare them on real photos plus tilted, small and poor-quality copies: on 2026-12-23 the Mac version got 34 of 35 right. Typing the numbers always works.
 
 **Outside services.** Requests would come from Cloudflare's shared addresses. The free routing, weather and map services may limit or refuse those, so test each one early. Keep the OSRM spacing of one request a second.
 
