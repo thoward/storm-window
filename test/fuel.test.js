@@ -12,7 +12,7 @@ test('pump photos: a lost decimal point or a garbled number is worked out and fl
 });
 test('odometer: skips the trip meter and prefers what is expected', () => {
   assert.equal(parseOdo(I('ODO', '148732 mi', 'TRIP A', '206.4 mi')).odo, 148732); assert.equal(parseOdo(I('148,938')).odo, 148938);
-  assert.deepEqual(parseOdo(I('148938', '2026'), 148930), { odo: 148938, sure: true }); assert.equal(parseOdo(I('148138'), 148930).far, true); assert.equal(parseOdo(I('hello')).odo, null);
+  assert.deepEqual(parseOdo(I('148938', '2026'), 148930), { odo: 148938, sure: true }); assert.equal(parseOdo(I('141138'), 148930).far, true); assert.deepEqual(parseOdo(I('148138'), 148930), { odo: 148938, sure: false, mended: true }); assert.equal(parseOdo(I('hello')).odo, null);
 });
 const f = (id, t, odo, gal, o = {}) => ({ id, t, odo, gal, price: 3, total: gal * 3, full: true, ...o });
 test('mileage runs from full tank to full tank, counting part fills', () => {
@@ -59,4 +59,13 @@ test('pump photos: a real Love\'s pump with no price and a missed decimal point'
 
 test('gaps: only the total paid is known, so gallons come from nearby prices', () => {
   const c = fillGaps([f('a', 1, 1000, 9, { price: 2.9 }), f('b', 2, 1200, 10, { price: 2.9 }), { id: 'c', t: 3, odo: 1400, total: 30, full: true }, f('d', 4, 1600, 10, { price: 3.1 })])[2]; assert.equal(c.price, 3); assert.equal(c.gal, 10); assert.equal(c.total, 30); assert.ok(c.est.gal && c.est.price && !c.est.total);
+});
+
+test('a real pump whose gallons lost a digit in one reading: dollars on top, gallons below', () => {
+  const at = (text, y, h, src = 'a0') => ({ text, y, h, conf: 1, src }), p = parsePump([at('This Sale', 0.11, 0.036), at('1129', 0.27, 0.14), at('4.21', 0.43, 0.105), at('Gallons', 0.54, 0.03), at('1129', 0.27, 0.14, 'a1'), at('4.213', 0.42, 0.1, 'a1'), at('1129', 0.28, 0.14, 'a2'), at('4.213', 0.43, 0.1, 'a2'), at('$1 - $175', 0.69, 0.016)]);
+  assert.deepEqual(p, { total: 11.29, gal: 4.213, price: 2.679, worked: 'price', sure: false });
+});
+test('odometer: the seven-segment reader outranks plain text, which reads those digits wrong or upside down', () => {
+  const l = [{ text: '225845', conf: 1, src: 'a0' }, { text: '225845', conf: 1, src: 'a1' }, { text: '548922', conf: 0.3, src: 'a2' }, { text: '226845', conf: 0.76, src: 'seg' }, { text: '2111', conf: 0.24, src: 'seg' }];
+  assert.equal(parseOdo(l).odo, 226845); assert.deepEqual(parseOdo(l, 226843), { odo: 226845, sure: true }); assert.deepEqual(parseOdo(l.slice(0, 3), 226843), { odo: 226845, sure: false, mended: true }); assert.equal(parseOdo(l, 230000).odo, 226845);
 });

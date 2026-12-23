@@ -777,7 +777,7 @@ async function apiPhoto(req, q) {
   let n = 0; const parts = []; for await (const c of req) { if ((n += c.length) > 8e6) throw new HttpError(413, 'Too large'); parts.push(c); }
   const buf = Buffer.concat(parts); if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'Not a photo');
   const kind = q.get('kind') === 'odo' ? 'odo' : 'pump', id = `${Date.now().toString(36)}-${kind}`, f = path.join(PHOTOS, `${id}.jpg`); await writeAtomic(f, buf);
-  try { await getOcr(); const items = JSON.parse((await run(OCR, [f], { timeout: 20e3 })).stdout); return { id, ...(kind === 'odo' ? parseOdo(items, +q.get('expect') || null) : parsePump(items)) }; }
+  try { await getOcr(); const items = JSON.parse((await run(OCR, [f, kind], { timeout: 30e3 })).stdout); return { id, ...(kind === 'odo' ? parseOdo(items, +q.get('expect') || null) : parsePump(items)) }; }
   catch (e) { console.warn('photo:', e.message.slice(0, 120)); return { id, failed: true }; }
 }
 // ---- links for friends: a separate little server, so the private app is never reachable through them ----

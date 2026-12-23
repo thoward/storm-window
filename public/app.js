@@ -1059,7 +1059,7 @@ async function snap(f, kind, file) {
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)), ex = old ? null : expectOdo(), r = await fetch(`/api/photo?kind=${kind}${ex ? `&expect=${ex}` : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout(150e3) }), j = await r.json(); if (!r.ok) throw new Error(j.error);
     f.photos.push(j.id); f[kind === 'odo' ? 'odoPic' : 'pump'] = true;
     if (j.failed) f.note = 'Photo kept, but it couldn\'t be read. Type the numbers in.';
-    else if (kind === 'odo') { if (j.odo) f.odo = j.odo; f.note = !j.odo ? 'Couldn\'t find the odometer in that photo. Type it in, or try closer.' : j.far ? `That's far from the ${ex.toLocaleString()} I expected. Please check it.` : 'Check that the odometer is right.'; }
+    else if (kind === 'odo') { if (j.odo) f.odo = j.odo; f.note = !j.odo ? 'Couldn\'t find the odometer in that photo. Type it in, or try closer.' : j.far ? `That's far from the ${ex.toLocaleString()} I expected. Please check it.` : j.mended ? 'One digit was unclear, so I went by the miles you\'ve driven. Please check it.' : j.sure ? `Read ${j.odo.toLocaleString()}, which fits the miles you've driven.` : 'Check that the odometer is right.'; }
     else { for (const x of ['gal', 'price', 'total']) if (j[x]) f[x] = j[x]; f.note = j.sure ? 'Read all three, and the math adds up.' : j.worked ? `Worked out the ${{ gal: 'gallons', price: 'price', total: 'total' }[j.worked]} from the other two. Please check.` : 'Couldn\'t read it all. Fill in what\'s missing, or try closer.'; }
   } catch (e) { f.note = `Couldn't read that photo: ${e.message}. You can type the numbers in.`; }
   if (S.tab === 'fuel' && S.fill === f) renderTab();
