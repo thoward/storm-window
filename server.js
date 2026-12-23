@@ -17,6 +17,7 @@ import { MODELS, VARS, joinLegs, offAt, outlook, tidyRecent, outlookPoints, spli
 import { cleanFill, cleanPoint, parseOdo, parsePump } from './lib/fuel.js';
 import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
+import { parseMeta, parseOregon } from './lib/oregon.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
 
 const gzip = promisify(gz), ROOT = import.meta.dirname;
@@ -582,12 +583,13 @@ const WORK = [
   ['South Dakota', [-104.1, 42.4, -96.4, 46], 'https://sd.cdn.iteris-atis.com/wzdx/sd_wzdx_v1.geojson'],
   ['Idaho', [-117.3, 41.9, -111, 49.1], 'https://511.idaho.gov/api/wzdx'],
   ['Washington', [-125, 45.5, -116.9, 49.1], 'https://wzdx.wsdot.wa.gov/api/v4/WorkZoneFeed'],
+  ['Oregon', [-124.7, 41.9, -116.4, 46.3], '/WZDx/v4.0/Workzones', 'OR'], // through Oregon's key
 ];
 const workCache = new Map();
-async function workFeed([state, , url]) {
+async function workFeed([state, , url, needs]) {
   const c = workCache.get(state); if (c && now() - c.at < (c.bad ? 120 : 1800)) return c;
   try {
-    const j = await (await get(url, { timeout: 15000 })).json(), list = [];
+    const j = await (await (needs ? askOregon(url, (await readKeys())[needs], 'application/json') : get(url, { timeout: 15000 }))).json(), list = [];
     for (const f of j.features ?? []) {
       const p = f.properties ?? {}, core = p.core_details ?? {}, g = f.geometry; if (!g || (core.event_type && core.event_type !== 'work-zone')) continue;
       const from = Date.parse(p.start_date) / 1000 || 0, to = Date.parse(p.end_date) / 1000 || Infinity; if (to < now() || from > now() + 4 * 86400) continue;
@@ -602,7 +604,7 @@ async function apiRoadwork(b) {
   if (!Array.isArray(b.path) || b.path.length < 2 || b.path.length > 20000) throw new HttpError(400, 'Bad path');
   const on = new Set();
   for (let i = 1; i < b.path.length; i++) { const [p, q] = [b.path[i - 1], b.path[i]], n = Math.max(1, Math.ceil(haversine(p, q) / 2000)); for (let k = 0; k <= n; k++) on.add(cell(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n)); }
-  const feeds = WORK.filter(([, x]) => b.path.some(p => p[0] > x[0] && p[0] < x[2] && p[1] > x[1] && p[1] < x[3])), got = await Promise.all(feeds.map(workFeed));
+  const keys = await readKeys(), feeds = WORK.filter(([, x, , needs]) => (!needs || keys[needs]) && b.path.some(p => p[0] > x[0] && p[0] < x[2] && p[1] > x[1] && p[1] < x[3])), got = await Promise.all(feeds.map(workFeed));
   const near = p => { for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) if (on.has(cell(p[0] + a / 20, p[1] + c / 20))) return true; return false; };
   return { states: feeds.map(f => f[0]), failed: feeds.filter((f, i) => got[i].bad).map(f => f[0]), work: got.flatMap(g => g.list).filter(w => near(w.pts[0]) && near(w.pts.at(-1))).slice(0, 800) };
 }
@@ -618,9 +620,17 @@ async function apiRoadReport() {
   return wydot;
 }
 
-// ---- Utah's and Idaho's reports, through their official feeds (each needs a free key, kept in data/keys.json) ----
+// ---- Utah's, Idaho's and Oregon's reports, through their official feeds (each needs a free key, kept in data/keys.json) ----
 const KEYS = path.join(DATA, 'keys.json'), readKeys = async () => JSON.parse(await readFile(KEYS, 'utf8').catch(() => '{}'));
-const feeds = {}, feedBusy = {};
+const feeds = {}, feedBusy = {}, OREGON = 'https://api.odot.state.or.us', KEYED = [...Object.keys(FEEDS), 'OR'];
+const askOregon = (p, key, accept = 'application/xml') => get(`${process.env.STORMWINDOW_511_URL ?? OREGON}${p}`, { timeout: 20000, headers: { accept, 'Ocp-Apim-Subscription-Key': key } });
+async function loadOregon(key) {
+  const [xml, meta] = await Promise.all([askOregon('/tripcheck/RW/Reports', key).then(r => r.text()), feeds.OR?.meta ?? askOregon('/tripcheck/RW/Metadata', key).then(async r => parseMeta(await r.text()))]);
+  let n = 0; try { n = parseOregon(xml, meta).length; } catch { /* said below */ }
+  if (!n || !Object.keys(meta.road).length) throw new HttpError(502, 'Oregon accepted the key, but its reports look different than expected');
+  return { at: now(), xml, meta };
+}
+const loadFeed = (st, key) => st === 'OR' ? loadOregon(key) : load511(st, key), readFeed = (st, nums) => st === 'OR' ? parseOregon(feeds.OR.xml, feeds.OR.meta, nums) : parse511(st, feeds[st].rows, nums);
 async function load511(st, key) {
   const base = process.env.STORMWINDOW_511_URL ? `${process.env.STORMWINDOW_511_URL}/${st}` : FEEDS[st];
   const text = await (await get(`${base}?${new URLSearchParams({ key, format: 'json' })}`, { timeout: 20000 })).text();
@@ -630,24 +640,25 @@ async function load511(st, key) {
 }
 async function apiRoads511(q) {
   const keys = await readKeys(), nums = new Set((q.get('roads') ?? '').split(',').filter(x => /^\d+$/.test(x))), out = { list: [], at: {}, needKey: [], failed: [] };
-  await Promise.all((q.get('states') ?? '').split(',').filter(st => Object.hasOwn(FEEDS, st)).map(async st => {
+  await Promise.all((q.get('states') ?? '').split(',').filter(st => KEYED.includes(st)).map(async st => {
     if (!keys[st]) return out.needKey.push(st);
     try {
-      if (now() - (feeds[st]?.at ?? 0) > 300) await (feedBusy[st] ??= load511(st, keys[st]).then(f => { feeds[st] = f; }).finally(() => { delete feedBusy[st]; }));
+      if (now() - (feeds[st]?.at ?? 0) > 300) await (feedBusy[st] ??= loadFeed(st, keys[st]).then(f => { feeds[st] = f; }).finally(() => { delete feedBusy[st]; }));
     } catch (e) { console.warn(new Date().toLocaleTimeString(), `${st} road report`, e.message.slice(0, 120)); out.failed.push(st); }
-    if (feeds[st]) { out.list.push(...parse511(st, feeds[st].rows, nums)); out.at[st] = feeds[st].at; }
+    if (feeds[st]) { out.list.push(...readFeed(st, nums)); out.at[st] = feeds[st].at; }
   }));
   return out;
 }
 /** Try a key before keeping it. An empty key removes the saved one. */
 async function saveKey({ state, key }) {
-  if (!Object.hasOwn(FEEDS, state) || typeof key !== 'string' || key.length > 200) throw new HttpError(400, 'Bad key');
+  if (!KEYED.includes(state) || typeof key !== 'string' || key.length > 200) throw new HttpError(400, 'Bad key');
   key = key.trim(); const keys = await readKeys();
   if (key) {
-    try { feeds[state] = await load511(state, key); }
+    try { feeds[state] = await loadFeed(state, key); }
     catch (e) { throw e.badKey || (e.upstream >= 400 && e.upstream < 500 && e.upstream !== 429) ? new HttpError(400, 'That key was not accepted. Check it and try again.') : e; }
     keys[state] = key;
   } else { delete keys[state]; delete feeds[state]; }
+  if (state === 'OR') workCache.delete('Oregon');
   await writeAtomic(KEYS, JSON.stringify(keys)); await chmod(KEYS, 0o600);
   return { ok: true };
 }

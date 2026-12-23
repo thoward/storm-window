@@ -874,11 +874,11 @@ const TABS = {
       <p class="dim"><small>Tap a kind to turn it on, make it a ★ favorite, or turn it off. Favorites, and places near stops you're already making, come up more.</small></p>
       <div class="chips" id="cats">${Object.entries(CATS).map(([k, l]) => `<button type="button" data-cat="${k}" aria-pressed="${catOf(k) > 0}">${catOf(k) === 2 ? '★ ' : ''}${l}</button>`).join('')}</div>
       <label class="f">Colors<select data-s="theme">${['auto', 'light', 'dark'].map(v => `<option ${v === S.set.theme ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-      <h3>Road report keys</h3><p>Utah and Idaho share live road reports with a free key. Make an account on each site, ask for a developer key, then paste it here.</p>${[['UT', 'www.udottraffic.utah.gov'], ['ID', '511.idaho.gov']].map(([st, h]) => `<label class="f">${DOT[st]}<input type="text" data-key="${st}" placeholder="Paste key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="dim"><small><span id="key${st}"></span> <a href="https://${h}/developers/doc" target="_blank" rel="noopener">Get a key</a></small></p>`).join('')}
+      <h3>Road report keys</h3><p>Utah, Idaho and Oregon share live road reports with a free key. Make an account on each site, get a developer key, then paste it here. Wyoming needs no key.</p>${[['UT', 'www.udottraffic.utah.gov/developers/doc'], ['ID', '511.idaho.gov/developers/doc'], ['OR', 'apiportal.odot.state.or.us/product/tripcheck-data-api']].map(([st, h]) => `<label class="f">${DOT[st]}<input type="text" data-key="${st}" placeholder="Paste key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="dim"><small><span id="key${st}"></span> <a href="https://${h}" target="_blank" rel="noopener">Get a key</a></small></p>`).join('')}
       <h3>No signal</h3><p>Save the map along your route to the laptop, so it still draws in dead zones. Uses roughly 100 MB of data for a cross-country trip.</p><button class="wide" id="save" ${route() ? '' : 'disabled'}>Save map for this route</button><p id="saveState" class="dim"></p>
       <button class="wide" id="about">About the data</button>`;
     box.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { const k = b.dataset.cat, v = (catOf(k) + 1) % 3; S.set.cats = { ...S.set.cats, [k]: v }; saveSettings(); b.setAttribute('aria-pressed', v > 0); b.textContent = `${v === 2 ? '★ ' : ''}${CATS[k]}`; });
-    api('/api/keys').then(k => ['UT', 'ID'].forEach(st => { const e = $(`key${st}`); if (e && k[st] && !e.textContent) e.textContent = 'Connected.'; })).catch(() => {});
+    api('/api/keys').then(k => ['UT', 'ID', 'OR'].forEach(st => { const e = $(`key${st}`); if (e && k[st] && !e.textContent) e.textContent = 'Connected.'; })).catch(() => {});
     box.querySelectorAll('[data-key]').forEach(i => i.onchange = async () => {
       const st = i.dataset.key, key = i.value.trim(), e = $(`key${st}`); if (!key) return;
       e.textContent = 'Checking…';
@@ -1549,8 +1549,8 @@ function workList() {
 
 // ---- road reports from Wyoming, Utah and Idaho ----
 let wydotList = [], list511 = [], reportTried = 0;
-const reportSaid = new Set(), DOT = { WY: 'Wyoming', UT: 'Utah', ID: 'Idaho' };
-const DOT_LINK = { WY: 'https://www.wyoroad.info/pls/Browse/WRR.RoutesResults?SelectedRoute=I80', UT: 'https://www.udottraffic.utah.gov/', ID: 'https://511.idaho.gov/' };
+const reportSaid = new Set(), DOT = { WY: 'Wyoming', UT: 'Utah', ID: 'Idaho', OR: 'Oregon' };
+const DOT_LINK = { WY: 'https://www.wyoroad.info/pls/Browse/WRR.RoutesResults?SelectedRoute=I80', UT: 'https://www.udottraffic.utah.gov/', ID: 'https://511.idaho.gov/', OR: 'https://tripcheck.com/' };
 const WY_PARTS = Array.from({ length: 40 }, (_, i) => ({ from: i * 10, to: i * 10 + 10, dir: '', text: `${i}`, level: 0 }));
 const inWyoming = r => P.placeReport(r, WY_PARTS).length > 0;
 const placeReports = r => [...P.placeReport(r, wydotList).map(s => ({ ...s, state: 'WY', road: 'I-80' })), ...P.place511(r, list511)].sort((a, b) => a.d - b.d);

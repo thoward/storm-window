@@ -1,0 +1,27 @@
+# Covering the whole country
+
+The goal is that any US drive works: I-90, I-70, Route 66, I-5, US-101, wherever. Checked 2026-12-23.
+
+## Already nationwide, no key
+Forecasts (Open-Meteo), warnings and radar (NWS/NOAA), airport weather, maps, routing, places and hours (OpenStreetMap).
+
+## State by state: road conditions, crashes, chain rules
+Each state publishes its own. We should have one internal shape (what `parse511` and `parseOregon` return) and one adapter per *kind of feed*, not per state.
+
+| Kind | States | Key |
+|---|---|---|
+| Shared 511 software (`/developers/doc`) | UT, ID working. Same developer page found in NV, AZ, WI, NY, GA, LA, AK; their field names are not checked | Free, one per state |
+| Oregon TripCheck | OR (`lib/oregon.js`), also has crashes and road weather stations | Free |
+| Wyoming web report | WY, I-80 only so far | None |
+| Caltrans CWWP2 | CA, chain controls per district | None |
+| WSDOT traveler API | WA, mountain passes | Free, terms not checked |
+| COtrip | CO | Needs an account, terms not checked |
+
+## Road work
+USDOT keeps one directory of the states' WZDx feeds: https://data.transportation.gov/resource/69qe-yiui.json (45 feeds, each marked with whether it needs a key). Read it to replace the hand-written `WORK` list in `server.js`.
+
+## Keys
+Keys are per app, not per traveler. On a hosted copy, one set of keys serves everyone, so nobody signs up at each state. Check each state's terms first.
+
+## Order
+1. Work zones from the USDOT directory. 2. Caltrans, WSDOT. 3. NV and AZ through the shared adapter. 4. CO, MT, the rest of I-90. 5. Crashes from the feeds we already have keys for.
