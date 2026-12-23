@@ -77,3 +77,7 @@ test('each link has its own choices, and new ones start from the last', async ()
   const b = book(); await b.change({ do: 'add', who: 'Sam' }); await b.change({ do: 'add', who: 'Alex', exact: false, speed: false }); await b.change({ do: 'add', who: 'Kim' }); const l = b.view().list; assert.deepEqual(l.map(x => [x.exact, x.speed]), [[true, true], [false, false], [false, false]]);
   b.here({ ...fix, t: Date.now() / 1000, moving: false }); const [sam, alex] = l.map(x => b.find(x.token)); assert.equal(b.state(sam, 0).here.area, false); assert.equal(b.state(alex, 0).here.area, true); await b.change({ do: 'show', id: alex.id, exact: true }); assert.equal(b.state(alex, 0).here.area, false); assert.equal(b.view().list[1].speed, false);
 });
+test('watching: on while the page is open, off at once when it closes, back if it is open elsewhere', async () => {
+  const b = book(); await b.change({ do: 'add', who: 'Sam' }); await b.change({ do: 'add', who: 'Alex' }); const s = b.find(b.view().list[0].token), on = () => b.view().list.map(x => x.on);
+  assert.deepEqual(on(), [false, false]); b.state(s, 0); assert.deepEqual(on(), [true, false]); b.bye(s); assert.deepEqual(on(), [false, false]); b.state(s, 0); assert.deepEqual(on(), [true, false]); s.seen -= 60; assert.deepEqual(on(), [false, false]);
+});

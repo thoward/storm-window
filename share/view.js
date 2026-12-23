@@ -183,3 +183,5 @@ $('live').onclick = () => { const back = pick !== null || whole; live(); if (bac
 $('slide').oninput = e => { if (!ruler) return; follow = framed = false; when = ruler.when(e.target.value / 1000).t; say(when); };
 new ResizeObserver(() => ruler && paint()).observe($('bar'));
 const timer = setInterval(tick, 10e3); document.addEventListener('visibilitychange', tick); tick();
+// Say when nobody's looking, so the driver's count of watchers is right.
+const bye = () => navigator.sendBeacon(`${base}/bye`); document.addEventListener('visibilitychange', () => { if (document.hidden) bye(); }); addEventListener('pagehide', bye); addEventListener('pageshow', e => { if (e.persisted) tick(); });
