@@ -10,7 +10,7 @@ test('parked or gone quiet: only the area, unless asked otherwise', () => {
   assert.equal(blur(h, now() - 60, true, town).area, false); assert.equal(blur(h, now() - 700, false, town).area, false); assert.equal(blur({ ...cleanHere(fix), t: now() - 900 }, null, true, town).area, true);
 });
 test('after a restart, a parked car is not shown exactly', async () => { const b = book(); await b.change({ do: 'add', who: 'Sam' }); b.here({ ...fix, moving: false }); assert.equal(b.state(b.find(b.view().list[0].token), 0).here.area, true); b.here(fix); assert.equal(b.state(b.find(b.view().list[0].token), 0).here.area, false); });
-test('the route loses its first and last miles', () => { const n = 101, r = { id: 'r', coords: Array.from({ length: n }, (_, i) => [-100 - i / 100, 41]), cumD: Array.from({ length: n }, (_, i) => i * 1000), dist: 100e3 }; const p = publicRoute({ route: r, to: { name: '12 Home St', lon: -101, lat: 41 } }, town); assert.equal(p.line.length, 93); assert.ok(!JSON.stringify(p).includes('Home')); });
+test('the route loses its first and last miles', () => { const n = 101, r = { id: 'r', coords: Array.from({ length: n }, (_, i) => [-100 - i / 100, 41]), cumD: Array.from({ length: n }, (_, i) => i * 1000), dist: 100e3 }; const p = publicRoute({ route: r, to: { name: '12 Home St', lon: -101, lat: 41 } }, town); assert.ok(p.line[0][0] <= -100.034 && p.line.at(-1)[0] >= -100.966); assert.ok(!JSON.stringify(p).includes('Home')); });
 test('links work without login, stay apart, and end when stopped; nothing else is served', async () => {
   const b = book(); await b.change({ do: 'add', who: 'Sam', hours: 1 }); await b.change({ do: 'add', who: 'Alex', hours: 1 }); const [sam, alex] = b.view().list, srv = shareServer(b, ROOT, async () => null, town).listen(0, '127.0.0.1'); await new Promise(r => srv.once('listening', r));
   const u = `http://127.0.0.1:${srv.address().port}`, say = (t, body) => fetch(`${u}/s/${t}/say`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.status), state = t => fetch(`${u}/s/${t}/state`).then(r => r.json());
@@ -55,3 +55,20 @@ test('planned stops stay in when measuring a detour', () => {
 });
 
 test('a link can be renamed, but not to nothing', async () => { const b = book(); await b.change({ do: 'add', who: '' }); const id = b.view().list[0].id; assert.equal(b.view().list[0].who, 'Friend'); await b.change({ do: 'rename', id, who: ' Sam ' }); await b.change({ do: 'rename', id, who: '  ' }); assert.equal(b.view().list[0].who.trim(), 'Sam'); });
+
+const long = { id: 'r', coords: Array.from({ length: 101 }, (_, i) => [-100 - i / 100, 41]), cumD: Array.from({ length: 101 }, (_, i) => i * 839), dist: 83900 }, tripOf = { route: long, to: { name: '12 Home St', lon: -101, lat: 41 } };
+const aheadOf = { id: 'r', secret: 1, segs: [{ a: 40000, b: 60000, sev: 0 }, { a: 60000, b: 83900, sev: 3 }], wx: [{ lon: -100.6, lat: 41, icon: '❄️', temp: 20, at: 1, text: 'Snow' }], risks: [{ lon: -100.7, lat: 41, icon: '🌬️', sev: 3, at: 2, text: 'Gusts' }], stops: [{ lon: -100.8123, lat: 41, name: 'Cafe', kind: 'food', town: 'X' }, { lon: -100.9123, lat: 41.0123, name: 'Quiet Lot', kind: 'truck', town: 'Y', night: true }] };
+test('friends see the road ahead by color, weather, trouble and stops, but not an exact overnight spot', async () => {
+  const b = book(); b.here({ ...fix, lon: -100.48, moving: true, mph: 71, ahead: aheadOf }); const t = b.trip(tripOf), txt = JSON.stringify(t);
+  assert.deepEqual(t.road.map(x => x.sev), [0, 3]); assert.equal(t.wx[0].text, 'Snow'); assert.equal(t.risks[0].text, 'Gusts'); assert.equal(t.stops[0].name, 'Cafe'); assert.deepEqual([t.stops[1].name, t.stops[1].lon, t.stops[1].lat], ['', -100.9, 41]); assert.ok(!/secret|Quiet|Home St/.test(txt)); assert.ok(t.road[1].line.at(-1)[0] > -100.97);
+  await b.change({ do: 'set', hide: false }); assert.equal(b.trip(tripOf).stops[1].name, 'Quiet Lot'); assert.deepEqual(b.trip({ ...tripOf, route: { ...long, id: 'new' } }).stops, []);
+});
+test('speed shows unless it is turned off', async () => { const b = book(); await b.change({ do: 'add', who: 'Sam' }); const s = b.find(b.view().list[0].token); b.here({ ...fix, moving: true, mph: 71 }); assert.equal(b.state(s, 0).here.mph, 71); await b.change({ do: 'set', speed: false }); assert.equal(b.state(s, 0).here.mph, null); });
+test('past stops and the trail are kept, and never point at a parked car', async () => {
+  const b = book(), T = Date.now() / 1000 - 3905, at = (dt, i, moving, more) => b.here({ ...fix, t: T + dt, lon: -100 - i / 100, lat: 41, moving, ...more });
+  for (let i = 0; i <= 30; i++) at(i * 30, i, true); at(1000, 30, false, { at: 'Diner' }); at(3000, 30, false); at(3030, 31, true); for (let i = 32; i <= 60; i++) at(3000 + (i - 30) * 30, i, true);
+  let t = b.trip(tripOf); assert.equal(t.been.length, 1); assert.equal(t.been[0].name, 'Diner'); assert.ok(t.been[0].to - t.been[0].from > 1900); assert.ok(t.trail.at(-1)[0] < -100.58);
+  const c = shares({ file: 'x', load: { list: [], been: { trail: t.trail, stops: [...t.been, { lon: -100.6, lat: 41, name: 'Lot', town: 'Z', from: 1, to: 2 }] } }, save: async () => {}, townOf: town });
+  t = c.trip(tripOf); assert.ok(t.trail.at(-1)[0] > -100.52, 'trail stops short'); assert.ok(!t.been.some(x => x.name === 'Lot')); // just restarted, car parked: nothing nearby shows
+  await b.change({ do: 'forget' }); assert.deepEqual([b.trip(tripOf).been, b.trip(tripOf).trail], [[], []]);
+});

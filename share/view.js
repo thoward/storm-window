@@ -5,12 +5,58 @@ const span = s => s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ag
 const clock = t => new Date(t * 1000).toLocaleTimeString([], { weekday: Math.abs(t - now()) > 64800 ? 'short' : undefined, hour: 'numeric', minute: '2-digit' });
 const dark = matchMedia('(prefers-color-scheme: dark)').matches;
 const map = new maplibregl.Map({ container: 'map', style: `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'positron'}`, center: [-100, 41], zoom: 4, attributionControl: { compact: true } });
-let ready = false, line = null, routeAt = 0, last = 0, here = null, follow = true, mark = null, first = true;
-map.on('load', () => { map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }); map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#2f80ed', 'line-width': 5, 'line-opacity': 0.8 } }); ready = true; draw(); });
+const COLOR = ['#2f80ed', '#e0b400', '#f08a24', '#e5484d', '#b5179e'], GRAY = '#8b97a3', ICON = { fuel: '⛽', truck: '⛽', gas: '⛽', food: '🍔', meal: '🍔', sleep: '😴', rest: '🅿️', sight: '🔭' };
+let ready = false, line = null, tag = '', routeAt = 0, last = 0, here = null, follow = true, mark = null, first = true;
+map.on('load', () => { map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }); map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['get', 'color'], 'line-width': 5, 'line-opacity': 0.9 } }); ready = true; radar(); draw(); });
 map.on('dragstart', () => { follow = false; });
 $('center').onclick = () => { follow = true; go(true); };
 function go(near) { if (here && follow) map.easeTo({ center: [here.lon, here.lat], zoom: near || first ? (here.area ? 8.5 : 10) : map.getZoom(), duration: first ? 0 : 900 }); if (here) first = false; }
-function draw() { if (ready && line) map.getSource('route').setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: line.line } }); }
+function draw() {
+  if (!line) return; const f = (l, color) => ({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: l } });
+  if (ready) map.getSource('route').setData({ type: 'FeatureCollection', features: [line.trail?.length > 1 && f(line.trail, GRAY), line.line?.length > 1 && f(line.line, GRAY), ...(line.road ?? []).map(s => f(s.line, s.sev === null ? '#7aa7e0' : COLOR[s.sev]))].filter(Boolean) });
+  tags(); trip();
+}
+// ---- rain and snow, from the same radar the driver sees ----
+let rain = true, rainAt = 0;
+function radar() {
+  if (!ready) return; const had = map.getSource('radar'); $('radar').setAttribute('aria-pressed', rain);
+  if (had) { map.removeLayer('radar'); map.removeSource('radar'); } if (!rain) return; rainAt = now();
+  map.addSource('radar', { type: 'raster', tileSize: 256, minzoom: 3, maxzoom: 8, tiles: [`${location.origin}${base}/radar/{z}/{x}/{y}?v=${Math.floor(rainAt / 300)}`], attribution: 'Radar: NWS via Iowa State' }); map.addLayer({ id: 'radar', type: 'raster', source: 'radar', paint: { 'raster-opacity': 0.55 } }, 'route');
+}
+$('radar').onclick = () => { rain = !rain; radar(); };
+$('whole').onclick = () => { const all = [...(line?.trail ?? []), ...(line?.line ?? [])]; if (!all.length) return; follow = false; const xs = all.map(p => p[0]), ys = all.map(p => p[1]), wide = innerWidth >= 800; map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: wide ? 60 : { top: 150, bottom: 30, left: 40, right: 70 } }); };
+// ---- labels: stops first, then trouble, then ordinary weather, wherever there's room ----
+let marks = [];
+const deg = t => t === null ? '' : `${Math.round(t)}°`, icon = k => ICON[k] ?? '📍';
+function tags() {
+  marks.forEach(m => m.remove()); marks = []; if (!line) return; const used = [], box = map.getContainer().getBoundingClientRect();
+  const add = (p, text, cls = '') => {
+    const at = map.project([p.lon, p.lat]), w = text.length * 7.5 + 20; if (at.x < -40 || at.y < -20 || at.x > box.width + 40 || at.y > box.height + 20 || used.some(u => Math.abs(u.x - at.x) < (u.w + w) / 2 && Math.abs(u.y - at.y) < 28)) return; used.push({ x: at.x, y: at.y, w });
+    const e = document.createElement('div'); e.className = `tag ${cls}`; e.textContent = text; marks.push(new maplibregl.Marker({ element: e, anchor: 'bottom', offset: [0, -6] }).setLngLat([p.lon, p.lat]).addTo(map));
+  };
+  for (const s of line.stops ?? []) add(s, `${s.night ? '😴' : icon(s.kind)} ${s.name || s.town}${s.at ? ` ${clock(s.at)}` : ''}`);
+  for (const r of line.risks ?? []) add(r, `${r.icon} ${r.text}`, `r${r.sev}`);
+  for (const b of line.been ?? []) add(b, `✓ ${b.name || b.town}`, 'past');
+  for (const w of line.wx ?? []) add(w, `${w.icon} ${deg(w.temp)}`);
+}
+map.on('moveend', tags);
+// ---- the whole trip as a list ----
+const long = s => s < 5400 ? `${Math.max(1, Math.round(s / 60))} min` : `${+(s / 3600).toFixed(1)} h`;
+function trip() {
+  const out = [], head = t => { const h = document.createElement('h3'); h.textContent = t; out.push(h); };
+  const row = (ic, title, sub, p) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'item'; const i = document.createElement('span'), t = document.createElement('span'), n = document.createElement('b'), s = document.createElement('span'); i.className = 'ic'; i.textContent = ic; n.textContent = title; s.textContent = sub; t.append(n, s); b.append(i, t); if (p) b.onclick = () => { follow = false; map.easeTo({ center: [p.lon, p.lat], zoom: 9 }); }; else b.disabled = true; out.push(b); };
+  if (line.been?.length) { head('Where they\'ve been'); for (const b of line.been) row('✓', b.name || b.town, [b.name && b.town, clock(b.from), b.to - b.from >= 300 && `stopped ${long(b.to - b.from)}`].filter(Boolean).join(' · '), b); }
+  const next = [...(line.stops ?? []).map(s => ({ t: s.at ?? 0, go: () => row(s.night ? '😴' : icon(s.kind), s.name || (s.night ? `Overnight near ${s.town}` : s.town), [s.name && s.town, s.at && clock(s.at), s.sec && `for ${long(s.sec)}`].filter(Boolean).join(' · '), s) })), ...(line.risks ?? []).map(r => ({ t: r.at ?? 0, go: () => row(r.icon, r.text, [r.town, r.at && clock(r.at), r.len > 1600 && `for ${mi(r.len)}`].filter(Boolean).join(' · '), r) }))].sort((a, b) => a.t - b.t);
+  if (next.length) { head('Coming up'); next.forEach(n => n.go()); }
+  if (here?.arrive && line.to) row('🏁', line.to, `about ${clock(here.arrive)}`);
+  if (line.roads?.length) { head('What road crews report'); for (const r of line.roads) row(r.sev >= 4 ? '⛔' : '⚠️', r.text, [r.road, r.town].filter(Boolean).join(' · ')); }
+  if (line.wx?.length) { head('Weather when they get there'); for (const w of line.wx) row(w.icon, `${w.town || 'On the road'}${w.temp === null ? '' : `, ${deg(w.temp)}F`}`, [w.text, w.at && clock(w.at)].filter(Boolean).join(' · '), w); }
+  if (!out.length) head('Details show up once they start driving.');
+  const top = $('trip').scrollTop; $('list').replaceChildren(...out); $('trip').scrollTop = top;
+}
+$('key').append('Road colors:', ...[['clear', COLOR[0]], ['minor', COLOR[1]], ['slow down', COLOR[2]], ['hazardous', COLOR[3]], ['severe', COLOR[4]], ['driven', GRAY]].flatMap(([t, c]) => { const i = document.createElement('i'); i.style.background = c; return [i, t]; }), '. Times are in your time zone.');
+const tab = t => { $('trip').hidden = !t; $('chat').hidden = t; $('tTrip').setAttribute('aria-pressed', t); $('tChat').setAttribute('aria-pressed', !t); if (!t) $('msgs').scrollTop = 1e9; };
+$('tTrip').onclick = () => { tab(true); setTimeout(() => $('whole').click(), 150); }; $('tChat').onclick = () => tab(false);
 function car() {
   if (!here) return; const kind = here.area ? 'area' : 'car';
   if (mark?.kind !== kind) { mark?.m.remove(); const e = document.createElement('div'); e.className = kind; if (kind === 'car') e.innerHTML = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#fff"/><path d="M17 5 26 27 17 22 8 27z" fill="#0b6b53"/></svg>'; mark = { kind, m: new maplibregl.Marker({ element: e, rotationAlignment: 'map' }).setLngLat([here.lon, here.lat]).addTo(map) }; }
@@ -19,12 +65,12 @@ function car() {
 const only = t => /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(t) && !/^[\d\s#*]+$/.test(t) && t.length < 24;
 function fly(t) { for (let i = 0; i < 5; i++) { const s = document.createElement('span'); s.textContent = t; s.style.left = `${10 + Math.random() * 75}%`; s.style.animationDelay = `${i * 0.15}s`; $('fly').append(s); setTimeout(() => s.remove(), 3500); } }
 function text(s) {
-  const h = s.here, k = { fuel: '⛽', truck: '⛽', gas: '⛽', food: '🍔', meal: '🍔', sleep: '😴', rest: '🅿️', sight: '🔭' };
+  const h = s.here, k = ICON;
   document.title = `${s.name}'s road trip`;
   if (!h) { $('who').textContent = `${s.name} hasn't started sharing a position yet`; $('where').textContent = 'This page updates by itself.'; return; }
   const old = now() - h.t > 300;
   $('who').textContent = h.area ? `${s.name} is stopped${h.town ? ` near ${h.town}` : ''}` : h.moving ? `${s.name} is on the road` : `${s.name} is stopped`;
-  $('where').textContent = `${[h.temp !== null && `${h.icon} ${Math.round(h.temp)}°F${h.wx ? `, ${h.wx.toLowerCase()}` : ''}`, h.elev && `${Math.round(h.elev / 10) * 10} ft up`].filter(Boolean).join(' · ')}${old ? ` · last heard from ${span(now() - h.t)}, probably no signal or the app is closed` : ` · updated ${span(now() - h.t)}`}`;
+  $('where').textContent = `${[h.moving && !old && h.mph !== null && `${Math.round(h.mph)} mph`, h.temp !== null && `${h.icon} ${Math.round(h.temp)}°F${h.wx ? `, ${h.wx.toLowerCase()}` : ''}`, h.elev && `${Math.round(h.elev / 10) * 10} ft up`].filter(Boolean).join(' · ')}${old ? ` · last heard from ${span(now() - h.t)}, probably no signal or the app is closed` : ` · updated ${span(now() - h.t)}`}`;
   $('hazard').hidden = !h.hazard || h.sev < 2; $('hazard').textContent = h.hazard;
   $('facts').innerHTML = '<b></b> <span></span>'; $('facts').firstChild.textContent = h.arrive ? `Arriving ${line?.to ? `in ${line.to} ` : ''}about ${clock(h.arrive)}` : ''; $('facts').lastChild.textContent = h.left ? `${mi(h.left)} to go · your local time` : '';
   $('stops').textContent = h.next.length ? `Next: ${h.next.slice(0, 3).map(n => `${k[n.kind] ?? '📍'} ${n.town}${n.at ? ` ${clock(n.at)}` : ''}`).join(' · ')}` : '';
@@ -34,7 +80,7 @@ let busy = false, started = false;
 async function tick() {
   if (busy || document.hidden) return; busy = true;
   try {
-    if (now() - routeAt > 180) { const r = await fetch(`${base}/route`); if (r.ok) { line = await r.json(); routeAt = now(); draw(); } }
+    if (now() - routeAt > 55) { const r = await fetch(`${base}/route?have=${tag}`); if (r.ok) { const j = await r.json(); routeAt = now(); if (!j.same) { line = j; tag = j.tag; draw(); } } } if (rain && now() - rainAt > 300) radar();
     const r = await fetch(`${base}/state?after=${last}`); if (r.status === 404) { $('who').textContent = 'This link has ended'; $('where').textContent = ''; clearInterval(timer); return; }
     const s = await r.json(); here = s.here; limit = s.limit; who = s.name; text(s); car(); go(); show(s.msgs, !started); for (const id of s.added) { const p = $('msgs').querySelector(`[data-tip="${id}"]`); if (p && !p.querySelector('small')) { const e = document.createElement('small'); e.textContent = `✅ ${s.name} added this to the trip!`; p.append(e); if (started) fly('🎉'); } } started = true; $('note').textContent = '';
     if (!$('emoji').childElementCount) for (const e of s.emoji) { const b = document.createElement('button'); b.type = 'button'; b.textContent = e; b.setAttribute('aria-label', `Send ${e}`); b.onclick = () => send(e); $('emoji').append(b); }
@@ -58,7 +104,7 @@ function choose(p) {
   });
   $('pOff').textContent = 'Checking the drive…';
 }
-function panel(open) { if (open) before = follow; follow = open ? false : before; $('tip').hidden = !open; $('chat').hidden = open; choose(null); $('found').replaceChildren(); $('q').value = $('pNote').value = ''; $('tipNote').textContent = 'Search, or tap a spot on the map.'; }
+function panel(open) { if (open) before = follow; follow = open ? false : before; $('tip').hidden = !open; $('tabs').hidden = open; tab(false); $('chat').hidden = open; choose(null); $('found').replaceChildren(); $('q').value = $('pNote').value = ''; $('tipNote').textContent = 'Search, or tap a spot on the map.'; }
 $('suggest').onclick = () => panel(true); $('tipX').onclick = () => panel(false);
 map.on('click', e => { if ($('tip').hidden) return; const c = e.lngLat.wrap(); choose({ lon: c.lng, lat: c.lat }); $('pName').focus(); });
 $('find').onsubmit = async e => {
