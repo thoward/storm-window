@@ -38,5 +38,5 @@ test('recent trips: no duplicates of saved or recent ones, and old ones expire',
   const { tidyRecent: remember } = await import('../lib/outlook.js'), t = (n, on = true) => ({ to: { lon: 1, lat: 1 }, route, stops: [{ name: n, d: 5, sec: 60, on }] }), x = (id, n, at) => ({ id, at, trip: t(n) }), day = 86400;
   assert.deepEqual(remember([x('a', 'A', 100 * day)], [], x('b', 'A', 101 * day), 101 * day).map(r => r.id), ['b']);
   assert.deepEqual(remember([], [x('s', 'A', 0)], x('b', 'A', 0), 0), []); assert.equal(remember([], [x('s', 'A', 0)], { id: 'c', at: 0, trip: t('A', false) }, 0).length, 1);
-  assert.deepEqual(remember([x('new', 'N', 50 * day), x('old', 'O', 0)], [], null, 61 * day).map(r => r.id), ['new']);
+  const many = Array.from({ length: 25 }, (_, i) => x(`t${i}`, `N${i}`, (200 - i) * day)); assert.equal(remember(many, [], null, 210 * day).length, 25); assert.equal(remember(many, [], null, 500 * day).length, 20); assert.equal(remember(many, [], null, 500 * day)[0].id, 't0');
 });
