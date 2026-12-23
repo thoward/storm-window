@@ -153,3 +153,4 @@ Steps 1–4 are the useful minimum for choosing a mode per trip.
 - **Smarter fuel range** from hills, wind, temperature and measured mileage, and gas stops chosen from it.
 - **Restart by itself** if the laptop server crashes. Nothing does this today.
 - **Oregon road reports** (TripCheck) aren't covered.
+- **Repeat the last announcement:** a big "Say it again" button, showing the words too. `say()` in `public/app.js` already keeps the last text in `spoken`; store when and where it was said as well, so distances can be corrected ("in 2 miles" may be half a mile by the time it's repeated), and keep the last few for looking back.
