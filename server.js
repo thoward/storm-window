@@ -11,6 +11,7 @@ import { PbfReader } from 'pbf';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
 import { bearing, haversine, pointAt, project } from './lib/plan.js';
 import { parseReport } from './lib/wydot.js';
+import { MODELS, VARS, joinLegs, offAt, outlook, outlookPoints, splitModels, template } from './lib/outlook.js';
 import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
@@ -680,7 +681,41 @@ async function apiLimits(b) {
 // ---- http ----
 const TRIP = path.join(DATA, 'trip.json');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const STATIC = { '/lib/plan.js': 'lib/plan.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
+const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
+// ---- saved trips, and which day to go ----
+const SAVED = path.join(DATA, 'saved.json'), saved = { trips: [], recent: [], ...JSON.parse(await readFile(SAVED, 'utf8').catch(() => '{}')) };
+const savedList = () => { const brief = ({ id, name, at, trip }) => ({ id, name, at, from: trip.from?.name, to: trip.to.name, dist: trip.route.dist, dur: trip.route.dur, stops: trip.stops.filter(s => s.on).length }); return { trips: saved.trips.map(brief), recent: saved.recent.map(brief) }; };
+const findSaved = id => [...saved.trips, ...saved.recent].find(x => x.id === id);
+async function apiSaved(b) {
+  const label = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60), id = Math.random().toString(36).slice(2, 10);
+  if (b.do === 'load') { const x = findSaved(b.id); if (!x) throw new HttpError(404, 'That trip is gone'); return { id: x.id, name: x.name, trip: x.trip }; }
+  if (b.do === 'save' || b.do === 'recent') {
+    const trip = template(b.trip); if (!trip) throw new HttpError(400, 'Plan a route first');
+    const x = { id, name: label(b.name) || `${trip.from?.name ?? 'Start'} to ${trip.to.name}`, at: now(), trip };
+    if (b.do === 'save') saved.trips.unshift(x); else saved.recent = [x, ...saved.recent].slice(0, 10);
+  } else if (b.do === 'keep') { const i = saved.recent.findIndex(x => x.id === b.id); if (i >= 0) { const [x] = saved.recent.splice(i, 1); saved.trips.unshift({ ...x, name: label(b.name) || x.name }); } }
+  else if (b.do === 'join') {
+    const [x, y] = [b.id, b.next].map(findSaved); if (!x || !y) throw new HttpError(404, 'That trip is gone');
+    const p = ([lon, lat]) => ({ lon, lat }), end = x.trip.route.coords.at(-1), start = y.trip.route.coords[0], link = haversine(end, start) > 500 ? (await routeThrough([p(end), p(start)]))[0] : null;
+    saved.trips.unshift({ id, name: label(b.name) || `${x.trip.from?.name ?? 'Start'} to ${y.trip.to.name}`, at: now(), trip: joinLegs(x.trip, y.trip, { wake: b.wake === null ? null : num(b.wake ?? 7, 0, 23, 'hour'), link }) });
+  } else if (b.do === 'rename') { const x = findSaved(b.id); if (x && label(b.name)) x.name = label(b.name); }
+  else if (b.do === 'drop') { saved.trips = saved.trips.filter(x => x.id !== b.id); saved.recent = saved.recent.filter(x => x.id !== b.id); }
+  await writeAtomic(SAVED, JSON.stringify(saved)); return { ...savedList(), id };
+}
+const LONG = path.join(DATA, 'outlook.json'), longWx = new Map(JSON.parse(await readFile(LONG, 'utf8').catch(() => '[]')).filter(([, v]) => now() - v.at < 2 * 86400));
+async function apiOutlook(b) {
+  const trip = b.id ? findSaved(b.id)?.trip : template(JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null'))); if (!trip) throw new HttpError(404, 'That trip is gone');
+  const pts = outlookPoints(trip.route), need = [...new Map(pts.filter(p => now() - (longWx.get(wxKey(p))?.at ?? 0) > 3 * 3600).map(p => [wxKey(p), p])).values()]; let error = null;
+  const ask = async part => {
+    const q = new URLSearchParams({ latitude: part.map(p => p.lat.toFixed(2)).join(), longitude: part.map(p => p.lon.toFixed(2)).join(), hourly: Object.values(VARS).join(), models: Object.keys(MODELS).join(), forecast_days: '16', timeformat: 'unixtime', timezone: 'auto' });
+    const j = await (await get('https://api.open-meteo.com/v1/forecast?' + q, { timeout: 30000 })).json();
+    (Array.isArray(j) ? j : [j]).forEach((r, i) => longWx.set(wxKey(part[i]), { at: now(), ...splitModels(r) }));
+  };
+  for (let i = 0; i < need.length && !error; i += 20) await Promise.all([need.slice(i, i + 10), need.slice(i + 10, i + 20)].filter(x => x.length).map(ask)).catch(e => { error = e.upstream === 429 ? 'The weather service is limiting requests' : 'Can\'t reach the weather service'; });
+  if (need.length && !error) { for (const [k, v] of longWx) if (now() - v.at > 2 * 86400) longWx.delete(k); await writeAtomic(LONG, JSON.stringify([...longWx])); }
+  const have = pts.map(p => ({ ...p, wx: longWx.get(wxKey(p)), town: townNear(p.lon, p.lat) })); if (have.some(p => !p.wx)) throw new HttpError(502, error ?? 'No long-range forecast right now');
+  return { now: now(), at: Math.min(...have.map(p => p.wx.at)), error, off: have[0].wx.off, arriveOff: have.at(-1).wx.off, slots: outlook(trip.route, have, { from: now(), pace: num(b.pace ?? 1, 0.5, 2, 'pace'), stops: trip.stops.filter(s => s.on).map(s => ({ d: s.d, sec: s.sec, ...(s.wake != null && { wake: { h: s.wake, off: offAt(have, s.d) } }) })) }) };
+}
 // ---- links for friends: a separate little server, so the private app is never reachable through them ----
 const SHARES = path.join(DATA, 'shares.json');
 const book = shares({ file: SHARES, load: JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')), save: async (f, d) => { await writeAtomic(f, d); await chmod(f, 0o600); }, townOf: townNear });
@@ -711,6 +746,8 @@ async function handle(req, url) {
     case '/api/offline': return saveOffline();
     case '/api/shares': await book.change(await body(req)); return shareView();
     case '/api/here': book.here(await body(req)); return shareView();
+    case '/api/saved': return apiSaved(await body(req));
+    case '/api/outlook': return apiOutlook(await body(req));
     case '/api/key': return saveKey(await body(req));
     case '/api/trip': await writeAtomic(TRIP, JSON.stringify(await body(req))); return { ok: true };
     default: throw new HttpError(404, 'Not found');
@@ -722,6 +759,7 @@ async function handle(req, url) {
     case '/api/roadreport': return apiRoadReport();
     case '/api/roads511': return apiRoads511(url.searchParams);
     case '/api/shares': return shareView();
+    case '/api/saved': return savedList();
     case '/api/keys': return Object.fromEntries(Object.keys(await readKeys()).map(k => [k, true]));
     case '/api/wind': return apiWind(url.searchParams);
     case '/api/offline': return offline;
