@@ -796,6 +796,7 @@ async function handle(req, url) {
   if ((m = p.match(/^\/tiles\/shade\/(\d+)\/(\d+)\/(\d+)$/))) return cached(`shade/${m[1]}/${m[2]}/${m[3]}.png`, `${OFM}/natural_earth/ne2sr/${m[1]}/${m[2]}/${m[3]}.png`, 'image/png');
   if ((m = p.match(/^\/tiles\/sprite\/(ofm(?:@2x)?)\.(json|png)$/))) return cached(`sprite/${m[1]}.${m[2]}`, `${OFM}/sprites/ofm_f384/${m[1]}.${m[2]}`, TYPES['.' + m[2]]);
   if ((m = p.match(/^\/tiles\/font\/([\w ,-]+)\/(\d+-\d+)$/))) return cached(`font/${m[1]}/${m[2]}.pbf`, `${OFM}/fonts/${encodeURIComponent(m[1])}/${m[2]}.pbf`, 'application/x-protobuf');
+  if ((m = p.match(/^\/photo\/([a-z0-9]{4,20}-(?:pump|odo))\.jpg$/))) return { type: 'image/jpeg', body: await readFile(path.join(PHOTOS, `${m[1]}.jpg`)).catch(() => { throw new HttpError(404, 'Not found'); }), age: 604800 };
   if ((m = p.match(/^\/style\/(positron|dark)$/))) {
     const proto = req.headers['x-forwarded-proto'] ?? 'http', host = req.headers['x-forwarded-host'] ?? req.headers.host;
     return mapStyle(m[1], `${proto}://${host}`);

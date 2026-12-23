@@ -45,3 +45,5 @@ test('gaps: too little to go on stays blank, and nothing measured is changed', (
   const only = fillGaps([f('a', 1, 1000, 9), { id: 'b', t: 2, full: true, town: 'X' }]); assert.ok(!only[1].gal && !only[1].odo); assert.equal(summary(only).mpg, null); assert.equal(only[1].price, 3);
   const src = [f('a', 1, 1000, 9), f('b', 2, 1200, 10)]; assert.deepEqual(fillGaps(src).map(({ est, ...e }) => e), src); assert.ok(cleanFill({ town: 'Sidney' }));
 });
+
+test('"check later" stays on an entry until it is confirmed', () => { assert.equal(cleanFill({ gal: 9, check: true }).check, true); assert.ok(!('check' in cleanFill({ gal: 9, check: false }))); });
