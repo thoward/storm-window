@@ -145,7 +145,7 @@ body:has(#radarTag:not([hidden])) { --tag: 40px; }
   #btext, body.nav #btext { font-size: 16px; line-height: 1.2; flex: 1 1 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   #radarTag { display: none; } body:has(#radarTag:not([hidden])) { --tag: 0px; }
   #gauge { bottom: calc(var(--dock) + 16px); left: 4px; gap: 4px; } #speed b { font-size: 24px; } #speed span { min-width: 46px; padding: 2px 6px; }
-  #gauge #here { padding: 1px 7px; font-size: 14px; } #elev, #wind:not(.w1, .w2) { display: none; } #here:has(#temp:empty) { display: none; }
+  #gauge #here { padding: 1px 7px; font-size: 14px; } #wind:not(.w1, .w2) { display: none; }
   #wind { padding: 2px 8px 2px 5px; } #wind svg { width: 20px; height: 20px; }
   #side { right: 4px; bottom: calc(var(--dock) + 8px); gap: 4px; } body.nav #bView:not(.on) { display: none; }
   #dock { padding: 4px 6px calc(4px + var(--safeB)); } #strip { height: 44px; } #stripRow { margin: 3px 0; } #stripRow button { min-height: 44px; } #tabs button { min-height: 44px; }

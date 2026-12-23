@@ -1194,6 +1194,8 @@ function terrainAhead() {
   for (let d = S.d; d < Math.min(r.dist, S.d + 60 * MI); d += 3 * MI) elevation(...P.pointAt(r, d));
 }
 setInterval(() => { if (!document.hidden) terrainAhead(); }, 30e3);
+/** 5,010 ft, or 5K ft in split screen. */
+const feet = f => innerWidth < 600 && innerHeight <= 560 && f >= 1000 ? `${+(f / 1000).toFixed(1)}K ft` : `${(Math.round(f / 10) * 10).toLocaleString('en-US')} ft`;
 function renderGauge() {
   const g = S.gps, v = S.nav && g?.speed != null && now() - g.t < 8 ? Math.round(g.speed * 2.23694) : null, lim = limitHere();
   const s = nearest(S.nav ? S.d : 0), close = s && (S.nav || (g && P.haversine([g.lon, g.lat], [s.lon, s.lat]) < 30000)), w = close && P.weatherAt(s.wx, now());
@@ -1202,7 +1204,7 @@ function renderGauge() {
   $('speed').className = { 2: 'bad', 1: 'warn', '-1': 'warn', '-2': 'bad' }[lv] ?? '';
   $('sLimit').textContent = lim ?? '–'; $('sNow').textContent = v ?? '–'; $('sTag').textContent = lv > 0 ? 'over' : lv < 0 ? 'slow' : 'mph';
   const m = g && now() - g.t < 120 ? elevation(g.lon, g.lat) : null, temp = w && w.temp != null;
-  $('elev').textContent = m === null ? '' : `${(Math.round(m * 3.28084 / 10) * 10).toLocaleString('en-US')} ft`;
+  $('elev').textContent = m === null ? '' : feet(m * 3.28084);
   if (!temp) $('temp').textContent = '';
   $('here').hidden = !temp && m === null;
   renderWind(w);
