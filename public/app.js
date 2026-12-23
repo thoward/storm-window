@@ -10,7 +10,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {} };
+const DEFAULTS = { v: 1, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -570,7 +570,7 @@ function showMenu(on) { $('menu').hidden = !on; $('bMenu').setAttribute('aria-ex
 function renderMenu() {
   const ago = t => t ? (now() - t < 90 ? 'just now' : `${span(now() - t)} ago`) : 'not yet', b = (id, icon, label, on) => `<button type="button" data-m="${id}" ${on === undefined ? '' : `aria-pressed="${on}"`}><i>${icon}</i>${label}</button>`;
   $('menu').innerHTML = (S.nav ? `<div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}${S.set.sights ? b('sights', '🔭', 'Sights') : ''}</div>` : '')
-    + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}</div>`
+    + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
     + (S.nav ? `<div class="tiles small">${b('ahead', '', 'Ahead')}${b('stops', '', 'Stops')}${b('routes', '', 'Routes')}${b('settings', '', 'Setup')}${b('end', '', 'End trip')}</div>` : '')
     + `<button type="button" class="fresh" data-m="about">Forecast ${ago(S.wxAt)} · warnings ${ago(S.alertsAt)}<u>About the data</u></button>`;
   $('menu').querySelectorAll('[data-m]').forEach(x => x.onclick = () => {
@@ -608,7 +608,7 @@ function render() {
 }
 
 // ---- sheets ----
-const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data' };
+const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends' };
 function openTab(t) { if (S.tab !== t) showMenu(false); S.open = null; S.tab = S.tab === t ? null : t; $('sheet').hidden = !S.tab; if (S.tab) { document.activeElement?.blur(); renderTab(); $('sheet').scrollTop = 0; } renderButtons(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || b.dataset.tab === 'settings' ? b.dataset.tab : 'plan'));
 $('sheetClose').onclick = () => openTab(S.tab);
@@ -741,6 +741,29 @@ const TABS = {
       + (q.busy ? '<p class="dim">Looking for more…</p>' : q.list.length ? '' : `<p>${esc(q.error ?? 'Nothing listed as open in the next 60 miles.')}</p>`);
     box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => takeStop(q.list[+b.dataset.q], q.kind));
   },
+  share(box) {
+    const v = S.share, moving = S.nav && (S.gps?.speed ?? 0) > 2.5, to = S.shareTo && (S.shareTo === 'all' || v?.list.some(s => s.id === S.shareTo)) ? S.shareTo : v?.list.length === 1 ? v.list[0].id : 'all';
+    if (!v) { box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; loadShares().then(() => S.share && renderTab()); return; }
+    const who = id => v.list.find(s => s.id === id)?.who ?? '', till = s => s.until - now() > 40 * 86400 ? 'no end date' : `ends ${new Date(s.until * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+    const msgs = v.msgs.filter(m => to === 'all' || m.share === to).slice(-30);
+    box.innerHTML = (v.list.length ? `<h3>Messages</h3>${v.list.length > 1 ? `<div class="chips">${[['all', 'Everyone'], ...v.list.map(s => [s.id, s.who])].map(([id, l]) => `<button data-to="${id}" aria-pressed="${to === id}">${esc(l)}</button>`).join('')}</div>` : ''}
+      <div class="msgs">${msgs.map(m => `<p class="${m.me ? 'mine' : ''}"><small>${esc(m.me ? `You to ${who(m.share)}` : who(m.share))} · ${clock(m.t, S.nav ? S.d : 0)}</small>${esc(m.text)}</p>`).join('') || '<p class="dim">Nothing yet.</p>'}</div>
+      <div class="chips">${['❤️', '👍', '😂', 'Thanks!', 'Driving, talk later', 'Stopped for a bit'].map(t => `<button data-say="${t}">${t}</button>`).join('')}</div>
+      ${moving ? '<p class="dim">Typing comes back when you stop. The buttons above still work.</p>' : `<input id="sayText" maxlength="280" placeholder="Message ${to === 'all' ? 'everyone' : esc(who(to))}" aria-label="Message" value="${esc(S.sayDraft ?? '')}"><button class="wide" id="sayGo">Send</button>`}` : '<p>Send friends a link to follow your trip. They see your position, arrival time, weather and next stops by town, and can send you messages. They don\'t need an account, and can\'t change anything.</p>')
+      + `<h3>Links</h3>${v.list.map(s => `<div class="row"><span class="grow"><b>${esc(s.who)}</b><small>${till(s)} · ${s.seen ? now() - s.seen < 60 ? 'watching now' : `last looked ${span(now() - s.seen)} ago` : 'not opened yet'}</small></span><button data-link="${s.id}">Send link</button><button data-stop="${s.id}" aria-label="Stop sharing with ${esc(s.who)}">Stop</button></div>`).join('') || ''}
+      ${moving ? '' : `<label class="f">New link for<input id="newWho" maxlength="30" placeholder="Friend's name"></label><label class="f">Lasts<select id="newFor"><option value="24">1 day</option><option value="72" selected>3 days</option><option value="168">1 week</option><option value="0">2 months</option></select></label><button class="primary" id="newLink">Make a link</button>
+      <h3>What friends see</h3><label class="f">Your name<input id="myName" maxlength="30" value="${esc(v.name)}" placeholder="Your friend"></label>
+      <label class="f">When I'm stopped over 10 minutes<select id="hide"><option value="1" ${v.hide ? 'selected' : ''}>Show only the area</option><option value="0" ${v.hide ? '' : 'selected'}>Show the exact spot</option></select></label>`}
+      <p class="dim"><small>Anyone with a link can use it, so make one per person. Your speed isn't shared. "Stop" ends a link at once and deletes its messages.</small></p>`;
+    const act = async (b, then) => { try { gotShares(await api('/api/shares', b, 15e3)); document.activeElement?.blur(); then?.(); renderTab(); } catch (e) { notice(`That didn't go through: ${e.message}`); } };
+    const q = s => box.querySelector(s), all = (s, f) => box.querySelectorAll(s).forEach(f), put = (text, then) => act({ do: 'say', id: to, text }, then);
+    all('[data-to]', b => b.onclick = () => { S.shareTo = b.dataset.to; renderTab(); }); all('[data-say]', b => b.onclick = () => put(b.dataset.say)); all('[data-link]', b => b.onclick = () => sendLink(v.list.find(s => s.id === b.dataset.link)));
+    all('[data-stop]', b => b.onclick = () => { if (b.dataset.sure) act({ do: 'stop', id: b.dataset.stop }); else { b.dataset.sure = 1; b.textContent = 'Sure?'; } });
+    if (q('#sayGo')) { q('#sayText').oninput = e => { S.sayDraft = e.target.value; }; q('#sayGo').onclick = () => S.sayDraft?.trim() && put(S.sayDraft, () => { S.sayDraft = ''; }); }
+    if (q('#newLink')) { q('#newLink').onclick = () => act({ do: 'add', who: q('#newWho').value, hours: +q('#newFor').value }, () => sendLink(S.share.list.at(-1))); q('#myName').onchange = e => act({ do: 'set', name: e.target.value }); q('#hide').onchange = e => act({ do: 'set', hide: e.target.value === '1' }); }
+    msgSeen = Math.max(msgSeen, v.msgs.at(-1)?.id ?? 0); localStorage.setItem('msgSeen', msgSeen);
+    const m = q('.msgs'); if (m) m.scrollTop = 1e9;
+  },
   about(box) {
     const ago = t => !t ? 'Not loaded yet' : now() - t < 90 ? 'Updated just now' : `Updated ${span(now() - t)} ago`, link = (u, t) => `<a href="https://${u}" target="_blank" rel="noopener">${t}</a>`;
     const st = S.gps && P.nearestWind(air.list, S.gps, now()), eng = route()?.engine, w = S.workInfo, radar = frames.get(shown);
@@ -768,6 +791,7 @@ const TABS = {
       <label class="f">Roads<select data-s="freeways">${[[0, 'Fastest'], [1, 'Prefer freeways']].map(([v, l]) => `<option value="${v}" ${v === +S.set.freeways ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Pace<select data-s="pace">${[...new Set([0.92, 1, 1.1, 1.2, +S.set.pace.toFixed(2)])].sort().map(v => `<option value="${v}" ${v === +S.set.pace.toFixed(2) ? 'selected' : ''}>${v < 0.96 ? 'Fast' : v <= 1.04 ? 'Typical' : v <= 1.12 ? 'Relaxed' : 'Slow'} (${v})</option>`).join('')}</select></label>
       <p class="dim"><small>Pace adjusts itself to how you drive.</small></p>
+      <label class="f">Read friends' messages aloud<select data-s="readMsgs">${[[1, 'On'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === +S.set.readMsgs ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Interesting places<select data-s="sights">${[[0, 'Off'], [5, 'Only the best'], [2.6, 'More of them']].map(([v, l]) => `<option value="${v}" ${v === +S.set.sights ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Longest detour to mention<select data-s="detour">${[10, 15, 20, 30, 45, 60].map(v => `<option value="${v}" ${v === +S.set.detour ? 'selected' : ''}>${v} min</option>`).join('')}</select></label>
       <label class="f">Longest visit<select data-s="visit">${[[15, '15 min'], [30, '30 min'], [60, '1 hour'], [90, '1.5 hours'], [999, 'Any length']].map(([v, l]) => `<option value="${v}" ${v === +S.set.visit ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -929,6 +953,40 @@ async function loadStops(waiting = false) {
   placePois(); compute();
 }
 /** One town's places to eat. */
+// ---- friends following along ----
+let msgSeen = +localStorage.getItem('msgSeen') || 0, msgTold = msgSeen; const msgQueue = [];
+const unread = () => (S.share?.msgs ?? []).filter(m => !m.me && m.id > msgSeen).length;
+function gotShares(v) {
+  const newest = v.msgs.at(-1)?.id ?? 0; if (newest < msgTold && !v.msgs.length) msgTold = Math.min(msgTold, newest);
+  S.share = v; for (const m of v.msgs) if (m.id > msgTold) { msgTold = m.id; if (!m.me) msgQueue.push({ ...m, who: v.list.find(s => s.id === m.share)?.who ?? 'A friend' }); }
+  $('bMenu').classList.toggle('dot', unread() > 0);
+}
+async function loadShares() { try { gotShares(await api('/api/shares', undefined, 10e3)); } catch { /* the next try will do */ } }
+async function sendLink(s) {
+  const url = `${S.share.base ?? `https://${location.hostname}:8443`}/s/${s.token}`;
+  try { if (navigator.share) return await navigator.share({ title: 'Follow my road trip', url }); await navigator.clipboard.writeText(url); notice('Link copied.'); }
+  catch (e) { if (e.name !== 'AbortError') notice(url, 30); }
+}
+/** What friends get: only what's listed here, and only while someone has a link. */
+async function tellFriends() {
+  if (!S.share) return loadShares(); if (!S.share.list.length || document.hidden || qs.has('sim') && !window.simShare) return;
+  const g = S.gps, r = route(); if (!g || now() - g.t > 60) return loadShares();
+  const w = S.plan && P.weatherAt(nearest(S.nav ? S.d : 0)?.wx, now()), x = S.plan?.sched, m = elevation(g.lon, g.lat), z = S.nav && S.plan?.storm, rough = S.nav && r && roughAhead();
+  const next = S.nav && x ? active().filter(s => !s.at && s.d > S.d).sort((a, b) => a.d - b.d).slice(0, 4).map(s => ({ kind: s.kind ?? '', town: (s.town ?? townAt(s.d) ?? '').split(',')[0], at: x.eta(s.d) })) : [];
+  try { gotShares(await api('/api/here', { t: g.t, lon: g.lon, lat: g.lat, moving: (g.speed ?? 0) > 2.2, brg: car?.brg ?? g.heading, nav: S.nav, paused: !!S.trip?.paused, temp: w ? w.temp * 9 / 5 + 32 : null, wx: w?.label, icon: w?.icon, elev: m === null ? null : m * 3.28084, arrive: S.nav ? x?.arrive : null, left: S.nav && r ? r.dist - S.d : null, hazard: rough ? `${rough.text} ahead` : z ? `${stormName(z)} ahead` : '', sev: rough ? rough.level : z ? z.peak : 0, next }, 12e3)); } catch { /* no signal: friends see how old the last one is */ }
+}
+setInterval(tellFriends, 15e3); setTimeout(loadShares, 2500);
+const pictures = t => /^(\p{Extended_Pictographic}|\p{Emoji_Component}|\s)+$/u.test(t) && !/^[\d\s#*]+$/.test(t);
+function floatUp(t) { if (matchMedia('(prefers-reduced-motion: reduce)').matches) return; for (let i = 0; i < 4; i++) { const e = document.createElement('span'); e.className = 'floaty'; e.textContent = t.slice(0, 12); e.style.left = `${12 + Math.random() * 70}%`; e.style.animationDelay = `${i * 0.15}s`; document.body.append(e); setTimeout(() => e.remove(), 3500); } }
+/** One message at a time, never over a turn that's coming up or another question on screen. */
+setInterval(() => {
+  if (!msgQueue.length || document.hidden) return; const step = S.nav && nextStep(), v = S.gps?.speed ?? 0;
+  if (step && v > 3 && step.d - S.d < v * 40 || !$('notice').hidden || window.speechSynthesis?.speaking) return;
+  const m = msgQueue.shift(); if (S.tab === 'share') return renderTab();
+  const pic = pictures(m.text); if (pic) floatUp(m.text); if (S.set.readMsgs) say(pic ? `${m.who} sent you some love.` : `${m.who} says: ${m.text.slice(0, 200)}`);
+  ask(`💬 ${m.who}: ${m.text}`, [['❤️', () => reply(m, '❤️')], ['👍', () => reply(m, '👍')], ['Open', () => { S.shareTo = m.share; if (S.tab !== 'share') openTab('share'); }]], 20);
+}, 3000);
+const reply = (m, text) => api('/api/shares', { do: 'say', id: m.share, text }, 15e3).then(gotShares).catch(() => notice('That didn\'t send.'));
 // ---- interesting places near the road ----
 let rawSights = []; const detours = new Map(), sightTold = new Map(JSON.parse(localStorage.getItem('sightTold') ?? '[]'));
 const OUTSIDE = new Set(['viewpoint', 'nature', 'ghost', 'art', 'history', 'mine', 'drive', 'building']);

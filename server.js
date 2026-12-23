@@ -11,6 +11,7 @@ import { PbfReader } from 'pbf';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
 import { bearing, haversine, pointAt, project } from './lib/plan.js';
 import { parseReport } from './lib/wydot.js';
+import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
 
@@ -680,6 +681,13 @@ async function apiLimits(b) {
 const TRIP = path.join(DATA, 'trip.json');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const STATIC = { '/lib/plan.js': 'lib/plan.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
+// ---- links for friends: a separate little server, so the private app is never reachable through them ----
+const SHARES = path.join(DATA, 'shares.json');
+const book = shares({ file: SHARES, load: JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')), save: async (f, d) => { await writeAtomic(f, d); await chmod(f, 0o600); }, townOf: townNear });
+const SHARE_PORT = +(process.env.SHARE_PORT ?? (PORT ? PORT + 3 : 0));
+export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear).listen(SHARE_PORT, '127.0.0.1');
+shareHttp.on('error', e => console.warn('Sharing is off:', e.message));
+const shareView = () => ({ ...book.view(), base: process.env.SHARE_URL ?? null });
 async function body(req) {
   if (!/^application\/json/.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'JSON only');
   let n = 0; const parts = [];
@@ -701,6 +709,8 @@ async function handle(req, url) {
     case '/api/about': return apiAbout(await body(req));
     case '/api/sights': return apiSights(await body(req));
     case '/api/offline': return saveOffline();
+    case '/api/shares': await book.change(await body(req)); return shareView();
+    case '/api/here': book.here(await body(req)); return shareView();
     case '/api/key': return saveKey(await body(req));
     case '/api/trip': await writeAtomic(TRIP, JSON.stringify(await body(req))); return { ok: true };
     default: throw new HttpError(404, 'Not found');
@@ -711,6 +721,7 @@ async function handle(req, url) {
     case '/api/radar': return apiRadar();
     case '/api/roadreport': return apiRoadReport();
     case '/api/roads511': return apiRoads511(url.searchParams);
+    case '/api/shares': return shareView();
     case '/api/keys': return Object.fromEntries(Object.keys(await readKeys()).map(k => [k, true]));
     case '/api/wind': return apiWind(url.searchParams);
     case '/api/offline': return offline;

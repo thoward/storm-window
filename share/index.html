@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex">
+<title>Road trip, live</title><link rel="stylesheet" href="/maplibre-gl.css"><link rel="stylesheet" href="/view.css"></head>
+<body><div id="map"></div><div id="fly" aria-hidden="true"></div>
+<header><b id="who">Finding them…</b><span id="where"></span><span id="hazard" hidden></span></header>
+<button id="center" type="button" aria-label="Center on the car">◎</button>
+<footer><div id="facts"></div><div id="stops"></div>
+<section id="chat"><div id="msgs" aria-live="polite"></div><div id="emoji"></div>
+<form id="say"><input id="text" maxlength="280" placeholder="Send a message" aria-label="Message" autocomplete="off"><button type="submit">Send</button></form><small id="note"></small></section></footer>
+<script type="module" src="/view.js"></script></body></html>
