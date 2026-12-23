@@ -94,6 +94,26 @@ Hard parts:
 4. **Flapping.** Weak signal comes and goes. Switch only after several failures, and wait before switching back.
 5. **Don't act twice.** Friends' messages and fuel entries need stable ids so a retry can't duplicate them. Fuel entries already have them.
 
+## Storage and sync format
+
+Recommended, not built. Today everything is loose JSON files, each rewritten whole on every save, with photos as separate `.jpg` files.
+
+**Use SQLite in both places, with the same tables.** Node has it built in (`node:sqlite`), and Durable Objects have it too. Sync individual records, never the database file: copying the file would replace one side's changes with the other's.
+
+- **`records`**: `kind` (trip, stop, saved trip, fill-up, friend link, message), `id`, `body` (JSON), `rev`, `deleted`, `changed_at`, `changed_by`.
+- **`changes`**: a numbered list of every change made on this side. Each side remembers the last number it has received from the other and asks for everything after it. A sync cut off by lost signal just continues from there.
+- **Small records merge cleanly.** Split the trip into settings and one record per stop, so adding a stop on one side and changing the leave time on the other don't collide. The route line is worked out from those, so refetch it instead of merging it.
+- **Deletes are marked, not erased,** or a deleted stop would come back from the other side.
+- **Conflicts:** each change says which `rev` it was based on. If the same record changed on both sides, keep both versions and ask. Don't settle it by clock time alone; clocks differ.
+- **Photos** stay as files (R2 on Cloudflare). They never change once saved, so sync copies whichever ids are missing.
+- **Never synced:** road report keys, and saved copies of public data. Friends' link tokens do sync, over an authenticated connection only.
+
+**Which side is in charge?** One side is "active" for a trip: the phone sends changes there and the other follows. But both must accept changes, because in a dead zone the laptop can't ask permission to take over. The active side is a preference, and the change list is what keeps data safe.
+
+The laptop should start each sync, since Cloudflare can't reach into the tailnet.
+
+Do the move to SQLite as part of step 1, with a one-time import that leaves the original files in place.
+
 ## Build order
 
 1. **Split the server** into shared code and a Node shell. Done when: all tests pass and the laptop app behaves as before.
