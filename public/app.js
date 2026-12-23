@@ -781,6 +781,7 @@ const TABS = {
     if (q('#dSaved')) q('#dSaved').onchange = e => { if (e.target.value) { e.target.blur(); go({ do: 'add', saved: e.target.value }); } }; if (!S.savedList) api('/api/saved', undefined, 10e3).then(j => { S.savedList = j; if (S.tab === 'days') renderTab(); }, () => {});
   },
   fuel(box) {
+    if (!reader) onPhone(null, null);
     const v = S.fuel, f = S.fill ??= newFill(); if (!v) { box.innerHTML = '<p>Loading…</p>'; loadFuel().then(ok => { if (S.tab === 'fuel') ok ? renderTab() : box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; }); return; }
     const all = v.list.concat(fuelQ.filter(q => !v.list.some(x => x.id === q.id))), names = [...new Set([...all].sort((a, b) => b.t - a.t).map(e => e.trip))], cur = S.fuelTrip ?? v.trip, log = F.fillGaps(all.filter(e => e.trip === cur), { tank: S.set.tank }).sort((a, b) => b.t - a.t), s = F.summary(log), ab = (on, x) => x && (on ? `≈ ${x}` : x), seg = new Map(F.tanks(log).map(x => [x.id, x]));
     const money = x => `$${x.toFixed(2)}`, when = t => new Date(t * 1000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), num = (k, l, step) => `<label class="f">${l}<input data-f="${k}" type="number" inputmode="decimal" step="${step}" value="${f[k] ?? ''}"></label>`, at = e => e.town || e.name || when(e.t), localTime = t => { const d = new Date(t * 1000); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
@@ -1051,18 +1052,32 @@ async function loadFuel() {
 setInterval(() => { if (fuelQ.length) loadFuel(); }, 60e3);
 /** What the odometer should say now, from the last logged reading plus the miles driven since. */
 const expectOdo = () => { const e = S.fuel?.list.filter(x => x.odo && x.gps).sort((a, b) => b.t - a.t)[0], m = e && used.odoM - e.gps.m; return e && m >= 0 ? Math.round(e.odo + m / MI) : null; };
+// The phone reads photos too, with the same reader any host can use. It loads when the fuel log opens and lets go of its memory after a while.
+let reader = null, readerIdle = null, readerId = 0; const reads = new Map();
+function onPhone(im, kind) {
+  clearTimeout(readerIdle); readerIdle = setTimeout(() => { reader?.terminate(); reader = null; for (const f of reads.values()) f({ error: 'closed' }); reads.clear(); }, 180e3);
+  if (!reader) { reader = new Worker('/reader.js', { type: 'module' }); reader.onmessage = ({ data }) => { reads.get(data.id)?.(data); reads.delete(data.id); }; reader.onerror = e => { console.warn('reader:', e.message); reader?.terminate(); reader = null; for (const f of reads.values()) f({ error: 'stopped' }); reads.clear(); }; }
+  const id = ++readerId; return new Promise(r => { reads.set(id, r); reader.postMessage({ id, im, kind }, im ? [im.data.buffer] : []); });
+}
+const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r({ error: 'slow' }), ms))]);
 async function snap(f, kind, file) {
   const say2 = t => { f.note = t; const n = $('snapNote'); if (n) n.textContent = t; }, old = now() - file.lastModified / 1000 > 1800; say2('Reading the photo…');
+  // Never pull the keyboard away from someone typing: just update the other boxes.
+  const redraw = () => { if (S.tab !== 'fuel' || S.fill !== f) return; const on = document.activeElement; if (!on?.matches('#sheet input, #sheet select')) return renderTab(); say2(f.note); document.querySelectorAll('#sheet [data-f]').forEach(i => { if (i !== on) i.value = f[i.dataset.f] ?? ''; }); };
   if (old) f.t = file.lastModified / 1000;
   try {
-    const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, c.width, c.height); const px = g.getImageData(0, 0, c.width, c.height), mine = onPhone({ data: px.data, w: c.width, h: c.height }, kind);
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)), ex = old ? null : expectOdo(), r = await fetch(`/api/photo?kind=${kind}${ex ? `&expect=${ex}` : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout(150e3) }), j = await r.json(); if (!r.ok) throw new Error(j.error);
+    // Both readers' findings are weighed together; either one is enough.
     f.photos.push(j.id); f[kind === 'odo' ? 'odoPic' : 'pump'] = true;
+    const mineOnly = kind === 'odo' ? ['odo'] : ['gal', 'price', 'total'], was = () => JSON.stringify(mineOnly.map(x => f[x])); if (!j.failed) { for (const x of mineOnly) if (j[x]) f[x] = j[x]; f.note = 'Double-checking…'; redraw(); }
+    const before = was(), m = await within(mine, 60e3); console.log('[reader]', kind, m.error ?? `${m.items.length} found in ${m.ms} ms`); if (was() !== before) { f.note = 'Kept the numbers you typed.'; return redraw(); }
+    if (m.items?.length) { const all = [...(j.items ?? []), ...m.items]; delete j.failed; Object.assign(j, { far: false, mended: false, worked: null }, kind === 'odo' ? F.parseOdo(all, ex) : F.parsePump(all)); }
     if (j.failed) f.note = 'Photo kept, but it couldn\'t be read. Type the numbers in.';
     else if (kind === 'odo') { if (j.odo) f.odo = j.odo; f.note = !j.odo ? 'Couldn\'t find the odometer in that photo. Type it in, or try closer.' : j.far ? `That's far from the ${ex.toLocaleString()} I expected. Please check it.` : j.mended ? 'One digit was unclear, so I went by the miles you\'ve driven. Please check it.' : j.sure ? `Read ${j.odo.toLocaleString()}, which fits the miles you've driven.` : 'Check that the odometer is right.'; }
     else { for (const x of ['gal', 'price', 'total']) if (j[x]) f[x] = j[x]; f.note = j.sure ? 'Read all three, and the math adds up.' : j.worked ? `Worked out the ${{ gal: 'gallons', price: 'price', total: 'total' }[j.worked]} from the other two. Please check.` : 'Couldn\'t read it all. Fill in what\'s missing, or try closer.'; }
   } catch (e) { f.note = `Couldn't read that photo: ${e.message}. You can type the numbers in.`; }
-  if (S.tab === 'fuel' && S.fill === f) renderTab();
+  redraw();
 }
 /** Stopped for gas and nothing logged: note the stop, so its gallons and cost can be estimated. */
 function noteFill(at, sec) {

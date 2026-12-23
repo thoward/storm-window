@@ -22,7 +22,7 @@ Decided:
 | Privacy | Trips and location stay on your machine, apart from lookups sent to map and weather services | Trips and location are stored in your Cloudflare account |
 | Sign-in | The tailnet is the lock | Needs a real login |
 | Friends' links | Tailscale Funnel, and the laptop must be up | Always up |
-| Photo reading | Free, by macOS | Needs another way |
+| Photo reading | Free, by the phone and macOS | Free, by the phone |
 | If it breaks on the road | You can fix it on the spot | Needs signal to redeploy |
 
 Update this table with what's learned once Cloudflare works.
@@ -46,7 +46,7 @@ Update this table with what's learned once Cloudflare works.
 | Files on disk | `readFile` / `writeAtomic` in `server.js` | A storage interface |
 | Friends' server | `lib/share.js` | Same split; keep it unable to reach private data |
 | Town names | `readFileSync` in `lib/geo.js` | Load `towns.tsv` another way |
-| Photo reading | `tools/ocr.swift`, run by `apiPhoto` | A replacement that works without a Mac |
+| Photo reading (second opinion) | `tools/ocr.swift`, run by `apiPhoto` | Nothing: the phone's reader is enough |
 | Memory held between requests | Forecasts, speed limits, request spacing for OSRM | Can't be assumed on Workers |
 | Offline map save | `/api/offline` saves to the laptop's disk | A phone-side version |
 
@@ -81,14 +81,14 @@ These are recommendations, not decisions.
 
 **Sign-in.** One token per device, checked by both backends (see Peers and switching). Cloudflare Access is less work if only one address is ever used, but its cookie sign-in is a poor fit for calls between addresses.
 
-**Reading photos.** Best plan: read them in the phone's browser, which works the same with either host and without a signal. (Checked 2026-12-23.)
+**Reading photos.** The phone reads them itself (`lib/read.js`, run by `public/reader.js` in a worker), so this part works with either host and without a signal. PaddleOCR's PP-OCRv5 mobile models find and read the text, and a matcher reads seven-segment digits. The files come from `node tools/fetch-reader.mjs` into `data/reader`: 28 MB on disk, about 17 MB to download, kept by the phone for a month.
 
-- **Seven-segment reader:** the matcher in `tools/ocr.swift` (`segments`, `match`) is plain arithmetic on pixels, so it can move to JavaScript. It reads the odometer better than Apple's reader does. It relies on another reader to find where the digits are.
-- **Finding the digits, and a second opinion:** PaddleOCR's PP-OCRv5 mobile models with onnxruntime-web, roughly 20 MB to download once (the runtime is extra). Not tried yet.
-- **If those fall short:** a vision model on Cloudflare Workers AI. It has a free daily allowance (10,000 neurons) and costs money past it, so ask first. Needs a signal.
-- **Not usable now:** Chrome's own text detection is still behind a flag.
+- On the laptop, Apple's reader (`tools/ocr.swift`) runs too and `parsePump` / `parseOdo` weigh both. The plan is to drop it once the phone's reader has proven itself on real stops.
+- Scores on 5 real photos plus tilted, small and poor-quality copies (35 images, 2026-12-23): phone 34, improved Apple 34, both together 35. The phone's settings were tuned on these same photos, so expect a little less on new pumps.
+- On Cloudflare: serve the `data/reader` files from R2 or as static assets. `apiPhoto` only has to store the photo and answer `{ id, failed: true }`.
+- If a new kind of display defeats it: a Workers AI vision model has a free daily allowance and costs money past it, so ask first.
 
-`parsePump` and `parseOdo` in `lib/fuel.js` take readings from any of these. Compare them on real photos plus tilted, small and poor-quality copies: on 2026-12-23 the Mac version got 34 of 35 right. Typing the numbers always works.
+Typing the numbers always works.
 
 **Outside services.** Requests would come from Cloudflare's shared addresses. The free routing, weather and map services may limit or refuse those, so test each one early. Keep the OSRM spacing of one request a second.
 

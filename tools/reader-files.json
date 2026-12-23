@@ -1,0 +1,32 @@
+[
+ {
+  "name": "det.onnx",
+  "url": "HF/PP-OCRv5_mobile_det_onnx/resolve/main/inference.onnx",
+  "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d"
+ },
+ {
+  "name": "rec.onnx",
+  "url": "HF/en_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.onnx",
+  "sha256": "b5f833dfc5d0eb71da397b4efa06ebeee9b431b690a47d6af40d77d8eabc557f"
+ },
+ {
+  "name": "rec.yml",
+  "url": "HF/en_PP-OCRv5_mobile_rec_onnx/resolve/main/inference.yml",
+  "sha256": "27e91d0582f40168aa218303c76e184bc78fa7a5d105aad0cfbad8458b441067"
+ },
+ {
+  "name": "ort.wasm.min.mjs",
+  "url": "ORT/ort.wasm.min.mjs",
+  "sha256": "c21d9c326d453a4a61398270c804d5979e118540597cb0c07f7b3d64e6098234"
+ },
+ {
+  "name": "ort-wasm-simd-threaded.mjs",
+  "url": "ORT/ort-wasm-simd-threaded.mjs",
+  "sha256": "30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3"
+ },
+ {
+  "name": "ort-wasm-simd-threaded.wasm",
+  "url": "ORT/ort-wasm-simd-threaded.wasm",
+  "sha256": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"
+ }
+]

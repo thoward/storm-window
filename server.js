@@ -683,8 +683,8 @@ async function apiLimits(b) {
 
 // ---- http ----
 const TRIP = path.join(DATA, 'trip.json');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/lib/days.js': 'lib/days.js', '/lib/fuel.js': 'lib/fuel.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
+const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/lib/days.js': 'lib/days.js', '/lib/fuel.js': 'lib/fuel.js', '/lib/read.js': 'lib/read.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
 // ---- saved trips, and which day to go ----
 const SAVED = path.join(DATA, 'saved.json'), saved = { trips: [], recent: [], ...JSON.parse(await readFile(SAVED, 'utf8').catch(() => '{}')) };
 const savedList = () => { saved.recent = tidyRecent(saved.recent, saved.trips, null, now()); const brief = ({ id, name, at, trip }) => ({ id, name, at, from: trip.from?.name, to: trip.to.name, dist: trip.route.dist, dur: trip.route.dur, stops: trip.stops.filter(s => s.on).length }); return { trips: saved.trips.map(brief), recent: saved.recent.map(brief) }; };
@@ -777,7 +777,7 @@ async function apiPhoto(req, q) {
   let n = 0; const parts = []; for await (const c of req) { if ((n += c.length) > 8e6) throw new HttpError(413, 'Too large'); parts.push(c); }
   const buf = Buffer.concat(parts); if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'Not a photo');
   const kind = q.get('kind') === 'odo' ? 'odo' : 'pump', id = `${Date.now().toString(36)}-${kind}`, f = path.join(PHOTOS, `${id}.jpg`); await writeAtomic(f, buf);
-  try { await getOcr(); const items = JSON.parse((await run(OCR, [f, kind], { timeout: 30e3 })).stdout); return { id, ...(kind === 'odo' ? parseOdo(items, +q.get('expect') || null) : parsePump(items)) }; }
+  try { await getOcr(); const items = JSON.parse((await run(OCR, [f, kind], { timeout: 30e3 })).stdout); return { id, items, ...(kind === 'odo' ? parseOdo(items, +q.get('expect') || null) : parsePump(items)) }; }
   catch (e) { console.warn('photo:', e.message.slice(0, 120)); return { id, failed: true }; }
 }
 // ---- links for friends: a separate little server, so the private app is never reachable through them ----
@@ -843,6 +843,7 @@ async function handle(req, url) {
   if ((m = p.match(/^\/tiles\/sprite\/(ofm(?:@2x)?)\.(json|png)$/))) return cached(`sprite/${m[1]}.${m[2]}`, `${OFM}/sprites/ofm_f384/${m[1]}.${m[2]}`, TYPES['.' + m[2]]);
   if ((m = p.match(/^\/tiles\/font\/([\w ,-]+)\/(\d+-\d+)$/))) return cached(`font/${m[1]}/${m[2]}.pbf`, `${OFM}/fonts/${encodeURIComponent(m[1])}/${m[2]}.pbf`, 'application/x-protobuf');
   if ((m = p.match(/^\/photo\/([a-z0-9]{4,20}-(?:pump|odo))\.jpg$/))) return { type: 'image/jpeg', body: await readFile(path.join(PHOTOS, `${m[1]}.jpg`)).catch(() => { throw new HttpError(404, 'Not found'); }), age: 604800 };
+  if ((m = p.match(/^\/reader\/([\w-]+(?:\.[\w-]+)*\.(onnx|wasm|mjs|json))$/))) return { type: TYPES[`.${m[2]}`] ?? 'application/octet-stream', body: await readFile(path.join(DATA, 'reader', m[1])).catch(() => { throw new HttpError(404, 'Not found'); }), age: 2592000 };
   if ((m = p.match(/^\/style\/(positron|dark)$/))) {
     const proto = req.headers['x-forwarded-proto'] ?? 'http', host = req.headers['x-forwarded-host'] ?? req.headers.host;
     return mapStyle(m[1], `${proto}://${host}`);
