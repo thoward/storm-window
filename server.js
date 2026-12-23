@@ -10,7 +10,8 @@ import path from 'node:path';
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
-import { bearing, haversine, pointAt, project } from './lib/plan.js';
+import { bearing, haversine, pointAt, project, samplePoints, schedule } from './lib/plan.js';
+import { sameDay, timeline } from './lib/days.js';
 import { parseReport } from './lib/wydot.js';
 import { MODELS, VARS, joinLegs, offAt, outlook, tidyRecent, outlookPoints, splitModels, template } from './lib/outlook.js';
 import { cleanFill, cleanPoint, parseOdo, parsePump } from './lib/fuel.js';
@@ -683,7 +684,7 @@ async function apiLimits(b) {
 // ---- http ----
 const TRIP = path.join(DATA, 'trip.json');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/lib/fuel.js': 'lib/fuel.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
+const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/lib/days.js': 'lib/days.js', '/lib/fuel.js': 'lib/fuel.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
 // ---- saved trips, and which day to go ----
 const SAVED = path.join(DATA, 'saved.json'), saved = { trips: [], recent: [], ...JSON.parse(await readFile(SAVED, 'utf8').catch(() => '{}')) };
 const savedList = () => { saved.recent = tidyRecent(saved.recent, saved.trips, null, now()); const brief = ({ id, name, at, trip }) => ({ id, name, at, from: trip.from?.name, to: trip.to.name, dist: trip.route.dist, dur: trip.route.dur, stops: trip.stops.filter(s => s.on).length }); return { trips: saved.trips.map(brief), recent: saved.recent.map(brief) }; };
@@ -704,6 +705,39 @@ async function apiSaved(b) {
   } else if (b.do === 'rename') { const x = findSaved(b.id); if (x && label(b.name)) x.name = label(b.name); }
   else if (b.do === 'drop') { saved.trips = saved.trips.filter(x => x.id !== b.id); saved.recent = saved.recent.filter(x => x.id !== b.id); }
   await writeAtomic(SAVED, JSON.stringify(saved)); return { ...savedList(), id };
+}
+// ---- the days of a trip. Today's route lives in trip.json, where the phone drives from; the others wait here. ----
+const DAYS = path.join(DATA, 'days.json'), days = { name: '', cur: 0, list: [], ...JSON.parse(await readFile(DAYS, 'utf8').catch(() => '{}')) }; let drive = { t: 0, arrive: null, pace: 1 }, plotted = null;
+const liveTrip = async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null'));
+/** Every day with its times and weather. Kept a few minutes; `rev` changes when the plan does. */
+async function dayPlan() {
+  if (!days.list.length) return { name: '', cur: 0, days: [] };
+  const live = await liveTrip(), day = days.list[days.cur], today = sameDay(live, day) ? live : null, arrive = today && now() - drive.t < 6 * 3600 ? drive.arrive : null, rev = JSON.stringify([days.list.map(d => [d.id, d.at, d.wake, d.done]), days.cur, today?.departAt, arrive && Math.round(arrive / 600)]);
+  if (plotted?.rev === rev && now() - plotted.at < plotted.keep) return plotted.out;
+  let liveTimes = null; if (!day.done) { const t = today ?? day.trip, start = Math.max(now(), t.departAt ?? 0); liveTimes = { start: day.left ?? start, end: arrive && arrive > now() - 1800 ? arrive : schedule(t.route, { start, pace: drive.pace, stops: t.stops.filter(s => s.on !== false && !s.done && !s.at).map(s => ({ d: s.d, sec: s.sec })) }).arrive }; }
+  const wxs = new Map(); let pending = 0; await Promise.all(days.list.slice(days.cur + 1).map(async (d, i) => { const pts = samplePoints(d.trip.route, 0, true), j = await apiForecast({ points: pts.map(p => ({ ...p, lead: (i + 1) * 86400 })) }).catch(() => null); pending += j?.pending ?? 1; wxs.set(d.id, pts.map((p, k) => ({ ...p, town: j?.points[k]?.town ?? '', wx: j?.points[k]?.h ? j.points[k] : null }))); }));
+  const times = timeline(days.list, days.cur, { live: liveTimes, pace: drive.pace, wxOf: d => wxs.get(d.id) ?? [] });
+  const out = { name: days.name, cur: days.cur, days: days.list.map((d, i) => { const { a, b } = { a: d.trip.route.coords[0], b: d.trip.route.coords.at(-1) }; return { ...times[i], name: d.name, from: townNear(...a) ?? d.trip.from?.name ?? '', to: townNear(...b) ?? d.trip.to.name, fromName: d.trip.from?.name ?? '', toName: d.trip.to.name, dur: d.trip.route.dur, stops: (i === days.cur && today ? today : d.trip).stops.filter(s => s.on !== false).length }; }) };
+  plotted = { rev, at: now(), keep: pending ? 20 : 300, out }; return out;
+}
+const dayView = async () => { const p = await dayPlan(); return { ...p, days: p.days.map(({ ahead, ...d }) => d) }; };
+async function apiDays(b) {
+  const id = () => Math.random().toString(36).slice(2, 10), i = days.list.findIndex(d => d.id === b.id), day = days.list[i], made = trip => ({ id: id(), at: now(), wake: 7, trip }), label = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const need = () => { if (!day) throw new HttpError(404, 'That day is gone'); };
+  if (b.do === 'load') { need(); return { id: day.id, trip: day.trip, wake: day.wake, start: (await dayPlan()).days[i]?.start ?? null }; }
+  if (b.do === 'add') {
+    const trip = template(b.saved ? findSaved(b.saved)?.trip : b.trip); if (!trip) throw new HttpError(400, 'That route can\'t be added');
+    // Adding to a plain route turns it into day 1.
+    if (!days.list.length) { const live = template(await liveTrip()); if (live && !b.alone) { days.list.push(made(live)); days.cur = 0; } } days.list.push(made(trip));
+  } else if (b.do === 'save') { need(); if (i <= days.cur) throw new HttpError(409, 'That day has started already'); const trip = template(b.trip); if (!trip) throw new HttpError(400, 'Nothing to save'); Object.assign(day, { trip, at: now() }); if (Number.isFinite(b.wake) && b.wake >= 0 && b.wake < 24) day.wake = b.wake; }
+  else if (b.do === 'wake') { need(); day.wake = num(b.wake, 0, 23.99, 'hour'); }
+  else if (b.do === 'left') { need(); if (i === days.cur) day.left ??= now(); }
+  else if (b.do === 'done') { need(); day.done = b.undo ? null : { start: num(b.start ?? day.left ?? now(), 1e9, 4e9, 'time'), end: num(b.end ?? now(), 1e9, 4e9, 'time') }; }
+  else if (b.do === 'start') { need(); if (i < days.cur) throw new HttpError(409, 'That day is behind you'); const was = days.list[days.cur]; if (i > days.cur) { was.done ??= { start: was.left ?? now(), end: now() }; drive.arrive = null; } days.cur = i; day.done = null; }
+  else if (b.do === 'drop') { need(); if (i <= days.cur) throw new HttpError(409, 'Only days ahead can be removed'); days.list.splice(i, 1); }
+  else if (b.do === 'name') days.name = label(b.name);
+  else if (b.do === 'clear') { days.list = []; days.cur = 0; days.name = ''; }
+  await writeAtomic(DAYS, JSON.stringify(days)); plotted = null; return { ...await dayView(), id: days.list.at(-1)?.id };
 }
 const LONG = path.join(DATA, 'outlook.json'), longWx = new Map(JSON.parse(await readFile(LONG, 'utf8').catch(() => '[]')).filter(([, v]) => now() - v.at < 2 * 86400));
 async function apiOutlook(b) {
@@ -750,7 +784,7 @@ async function apiPhoto(req, q) {
 const SHARES = path.join(DATA, 'shares.json');
 const book = shares({ file: SHARES, load: JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')), save: async (f, d) => { await writeAtomic(f, d); await chmod(f, 0o600); }, townOf: townNear });
 const SHARE_PORT = +(process.env.SHARE_PORT ?? (PORT ? PORT + 3 : 0));
-export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear, q => apiSearch(q), b => apiRoute(b), (z, x, y) => radarTile('nexrad-n0q-900913', z, x, y)).listen(SHARE_PORT, '127.0.0.1');
+export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear, q => apiSearch(q), b => apiRoute(b), (z, x, y) => radarTile('nexrad-n0q-900913', z, x, y), dayPlan, id => days.list.find(d => d.id === id)?.trip.route).listen(SHARE_PORT, '127.0.0.1');
 shareHttp.on('error', e => console.warn('Sharing is off:', e.message));
 const shareView = () => ({ ...book.view(), base: process.env.SHARE_URL ?? null });
 async function body(req) {
@@ -775,7 +809,8 @@ async function handle(req, url) {
     case '/api/sights': return apiSights(await body(req));
     case '/api/offline': return saveOffline();
     case '/api/shares': await book.change(await body(req)); return shareView();
-    case '/api/here': book.here(await body(req)); return shareView();
+    case '/api/here': { const b = await body(req); book.here(b); if (b.nav) drive = { t: now(), arrive: Number.isFinite(b.arrive) ? b.arrive : null, pace: b.pace >= 0.5 && b.pace <= 2 ? b.pace : 1 }; return shareView(); }
+    case '/api/days': return apiDays(await body(req));
     case '/api/saved': return apiSaved(await body(req));
     case '/api/outlook': return apiOutlook(await body(req));
     case '/api/fuel': return apiFuel(await body(req));
@@ -793,6 +828,7 @@ async function handle(req, url) {
     case '/api/roads511': return apiRoads511(url.searchParams);
     case '/api/shares': return shareView();
     case '/api/saved': return savedList();
+    case '/api/days': return dayView();
     case '/api/fuel': return fuel;
     case '/api/keys': return Object.fromEntries(Object.keys(await readKeys()).map(k => [k, true]));
     case '/api/wind': return apiWind(url.searchParams);
