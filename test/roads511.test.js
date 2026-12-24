@@ -31,3 +31,7 @@ test('Idaho: its own field names', () => {
   assert.deepEqual([s.state, s.road, s.num, s.level, s.advisory, s.dir], ['ID', 'I-84', '84', 2, 'Blowing Snow', '']);
   assert.throws(() => parse511('ID', { error: 'x' }));
 });
+test('Idaho: plain clouds are left out, and "No Report" is not a good road', () => {
+  const id = (road, sky) => parse511('ID', [{ LocationDescription: 'x', RoadwayName: 'I-84', 'Overall Status': road, 'Weather Conditions': [sky], EncodedPolyline: enc([A, B]) }])[0];
+  assert.equal(id('Dry', 'Cloudy').text, 'Dry'); assert.equal(id('Dry', 'Blowing Snow').text, 'Dry with blowing snow'); assert.deepEqual([id('No Report', 'Cloudy').text, id('No Report', 'Cloudy').level], ['No current report', 0]);
+});
