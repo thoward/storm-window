@@ -112,9 +112,9 @@ button.wxm { min-height: 30px; }
 body.nav #strip { height: 56px; } body.nav #btext { font-size: 18px; } body.nav #card b { font-size: 17px; }
 #menu { position: fixed; z-index: 6; left: 8px; right: 8px; bottom: calc(var(--dock) + 8px); background: var(--bg); border: 1px solid var(--line); border-radius: 18px; padding: 10px 12px 4px; box-shadow: 0 2px 20px #0006; }
 .tiles { display: flex; gap: 8px; margin-bottom: 8px; } .tiles button { flex: 1 1 0; min-width: 0; min-height: 76px; padding: 6px 4px; font-size: 16px; line-height: 1.2; }
-.tiles i { display: block; font-style: normal; font-size: 26px; } .tiles [aria-pressed=false] { opacity: .6; } .tiles.small button { min-height: 48px; font-size: 14px; } .tiles.small i { display: none; }
+.tiles i { display: block; font-style: normal; font-size: 26px; } .tiles [aria-pressed=false] { opacity: .6; } .tiles.mid button { min-height: 64px; font-size: 14px; padding: 6px 1px; } .tiles.mid i { font-size: 22px; } .tiles [aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--go, #1aa37a); } .tiles.small button { min-height: 48px; font-size: 14px; } .tiles.small i { display: none; }
 .big { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 72px; margin-top: 8px; text-align: left; } .big i { font-style: normal; font-size: 26px; } .big span { flex: 1; min-width: 0; } .big small { display: block; font-weight: 400; color: var(--dim); } .big em { font-style: normal; font-size: 22px; white-space: nowrap; }
-@media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) { #menu { left: auto; width: 53vw; bottom: 8px; } .tiles button { min-height: 60px; } }
+@media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) { #menu { left: auto; width: 53vw; bottom: 8px; } .tiles button { min-height: 60px; } .tiles.mid button { min-height: 52px; } }
 #eta b { white-space: nowrap; font-size: 18px; } #eta span { align-self: center; }
 #near .own { box-shadow: inset 0 0 0 2px var(--go); }
 @media (orientation: landscape) and (max-height: 560px) and (min-width: 600px) { #sheet { bottom: 0; max-height: calc(100dvh - 60px); } }
@@ -155,7 +155,7 @@ body:has(#radarTag:not([hidden])) { --tag: 40px; }
   body.nav #near { flex: 1; min-width: 0; margin: 0; gap: 4px; } #near button { padding: 4px 8px; font-size: 14px; gap: 4px; } #near b { font-size: 16px; } #near [data-n="1"] { display: none; }
   #near:has([data-n=w]) button { flex-direction: column; gap: 0; align-items: flex-start; line-height: 1.15; } #near button span { max-width: 100%; }
   #menu { left: 4px; right: 4px; bottom: calc(var(--dock) + 4px); max-height: calc(100dvh - var(--dock) - 12px); overflow-y: auto; padding: 8px 8px 2px; }
-  .tiles { gap: 6px; margin-bottom: 6px; } .tiles button { min-height: 54px; font-size: 14px; } .tiles i { font-size: 20px; } .tiles.small button { min-height: 44px; font-size: 13px; padding: 4px 2px; }
+  .tiles { gap: 6px; margin-bottom: 6px; } .tiles button { min-height: 54px; font-size: 14px; } .tiles i { font-size: 20px; } .tiles.mid button { min-height: 48px; font-size: 13px; } .tiles.mid i { font-size: 18px; } .tiles.small button { min-height: 44px; font-size: 13px; padding: 4px 2px; }
   #sheet { bottom: 0; z-index: 7; max-height: calc(100dvh - 12px); padding: 0 12px 12px; border-radius: 14px 14px 0 0; } body.nav #sheet { max-height: calc(100dvh - var(--ban, 48px) - 10px); } #sheetHead { padding: 4px 0; } h2 { font-size: 18px; }
 }
 .msgs { display: flex; flex-direction: column; gap: 6px; max-height: 34dvh; overflow-y: auto; } .msgs p { margin: 0; padding: 6px 12px; border-radius: 14px; background: var(--btn); max-width: 84%; align-self: flex-start; overflow-wrap: anywhere; } .msgs .mine { align-self: flex-end; } .msgs small { display: block; font-size: 12px; color: var(--dim); }
