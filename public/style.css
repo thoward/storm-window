@@ -180,3 +180,11 @@ summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
 .chips button.good::before { content: '👍 '; }
 .chips button.bad::before { content: '👎 '; }
 .chips button.bad { text-decoration: line-through; text-decoration-thickness: 1px; }
+
+/* crossing a state line: shown for a few seconds, never in the way of a tap */
+.welcome { position: fixed; z-index: 7; left: 50%; top: 38%; transform: translate(-50%, -50%); min-width: 230px; max-width: 86vw; padding: 16px 26px 18px; text-align: center; pointer-events: none; color: #fff; background: linear-gradient(160deg, #0f7a5cf2, #0b4f78f2); border: 3px solid #fff; border-radius: 22px; box-shadow: 0 6px 40px #0009; animation: welcome 6.8s ease both; }
+.welcome i { display: block; font-style: normal; font-size: 60px; line-height: 1.15; animation: wiggle 1s ease 3 .4s; } .welcome small { display: block; font-size: 16px; } .welcome b { display: block; font-size: 34px; line-height: 1.15; } .welcome span { font-size: 15px; opacity: .9; }
+@keyframes welcome { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.4); } 7% { opacity: 1; transform: translate(-50%, -50%) scale(1.08); } 10%, 88% { opacity: 1; transform: translate(-50%, -50%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -70%) scale(.95); } }
+@keyframes wiggle { 25% { transform: rotate(-12deg); } 75% { transform: rotate(12deg); } }
+@media (prefers-reduced-motion: reduce) { .welcome, .welcome i { animation: none; } }
+@media (max-height: 520px) { .welcome { padding: 8px 20px 10px; } .welcome i { font-size: 38px; } .welcome b { font-size: 26px; } }
