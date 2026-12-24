@@ -299,7 +299,7 @@ function drawRoute() {
     pin('🏁', 'wxm', r.coords.at(-1));
     zones.filter(z => z.sev >= 1).sort((x, y) => y.sev - x.sev || x.from.d - y.from.d).slice(0, 12)
       .forEach(z => pin(`${z.icon} ${esc(clock(z.from.t, z.from.d))}`, `wxm s${z.sev}`, [z.from.lon, z.from.lat]));
-    S.work.forEach(w => { if (w.d > d0) pin(w.closed ? '⛔ Closed' : '🚧', 'wxm', P.pointAt(r, w.d), () => { S.tab = null; openTab('ahead'); }, w.closed ? 0 : 7); });
+    S.work.forEach(w => { if (w.d > d0) pin(w.closed ? '⛔ Closed' : workName(w).split(' ')[0], 'wxm', P.pointAt(r, w.d), () => { S.tab = null; openTab('ahead'); }, w.closed ? 0 : 7); });
     if (S.trip.hold && S.plan.o.holds) pin(`⏸ until ${esc(clock(S.trip.hold.until, S.trip.hold.d))}`, 'wxm', P.pointAt(r, S.plan.o.holds[0].d));
     active().forEach(s => pin(`${stopIcon(s)} ${esc(s.name)}, ${span(s.sec)}`, 'wxm', [s.lon, s.lat], () => openStop(s)));
     S.plan.suggested.forEach(x => pin(`${stopIcon(x.poi)} ${esc(x.poi.name)}?`, 'wxm maybe', [x.poi.lon, x.poi.lat], () => openStop(x.poi, x.min)));
@@ -623,7 +623,7 @@ function renderNear() {
   const n = $('near'), r = route(); n.hidden = !S.nav || !r; if (n.hidden) return;
   const ahead = k => S.pois.find(p => p.kind === k && p.d > S.d + 300 && (!S.plan || hoursAt(p, S.plan.sched.eta(p.d)).open !== false)), mine = active().filter(s => !s.at && s.d > S.d).sort((a, b) => a.d - b.d)[0], work = S.work.find(w => w.end > S.d && w.d - S.d < 30 * MI);
   const items = [mine && [mine, stopIcon(mine), `${mine.name}`, 1], ...[['truck', 'Truck stop'], ['rest', 'Rest area']].map(([k, l]) => { const p = ahead(k); return p && p.id !== mine?.id ? [p, stopIcon(p), l] : null; })].filter(Boolean).slice(0, 2);
-  const html = items.map(([p, i, l, own], k) => `<button type="button" data-n="${k}"${own ? ' class="own"' : ''}><span>${i} ${esc(l)}</span><b>${miles(p.d - S.d)}</b></button>`).join('') + (work ? `<button type="button" data-n="w"><span>${work.closed ? '⛔ Closure' : '🚧 Road work'}</span><b>${work.d <= S.d ? 'now' : miles(work.d - S.d)}</b></button>` : '')
+  const html = items.map(([p, i, l, own], k) => `<button type="button" data-n="${k}"${own ? ' class="own"' : ''}><span>${i} ${esc(l)}</span><b>${miles(p.d - S.d)}</b></button>`).join('') + (work ? `<button type="button" data-n="w"><span>${work.closed ? '⛔ Closure' : work.keep && !work.maybe ? `🚧 ${work.keep === 'left' ? 'Right' : 'Left'} lane closed` : workName(work)}</span><b>${work.d <= S.d ? 'now' : miles(work.d - S.d)}</b></button>` : '')
     || `<span class="dim">${esc(S.poiState ? 'Looking for stops ahead…' : 'No truck stops or rest areas listed ahead')}</span>`;
   if (renderNear.was === html) { renderNear.items = items; return; } renderNear.was = html; renderNear.items = items; n.innerHTML = html;
   n.querySelectorAll('[data-n]').forEach(b => b.onclick = () => b.dataset.n === 'w' ? openTab('ahead') : openStop(renderNear.items[+b.dataset.n][0]));
@@ -1549,6 +1549,7 @@ function takeStop(p, kind) {
 }
 
 // ---- road work ----
+const workSaid = new Set(), workName = w => w.kind === 'crash' ? '💥 Crash' : w.kind === 'incident' ? '⚠️ Incident' : '🚧 Road work';
 async function loadWork() {
   const r = route(); if (!r) return;
   try {
@@ -1563,15 +1564,16 @@ async function loadWork() {
       // The work has to be on the road you're on, so jobs on overpasses don't count.
       const s = r.steps.findLast(s => s.d <= (a + b) / 2), nums = w.roads.flatMap(digits); if (!nums.length || !digits(s?.ref ?? '').some(n => nums.includes(n))) continue;
       const c = { northbound: 0, eastbound: 90, southbound: 180, westbound: 270 }[w.dir]; if (c !== undefined && Math.cos((P.bearing(P.pointAt(r, Math.max(0, a - 3000)), P.pointAt(r, Math.min(r.dist, b + 3000))) - c) * Math.PI / 180) < -0.2) continue;
-      if (!out.some(o => Math.abs(o.d - a) < 1500 && o.closed === w.closed)) out.push({ ...w, d: a, end: Math.max(b, a + 400) });
+      const [lon, lat] = P.pointAt(r, a), item = { ...w, d: a, end: Math.max(b, a + 400), lon, lat }, same = out.findIndex(o => Math.abs(o.d - a) < 1500 && o.closed === w.closed && o.kind === w.kind);
+      if (same < 0) out.push(item); else if ((item.keep && !out[same].keep) || (item.note && !out[same].note)) out[same] = item; // of two reports on one spot, keep the one that names the lane
     }
     S.work = out.sort((a, b) => a.d - b.d); S.workInfo = { at: now(), states: j.states, failed: j.failed }; compute();
   } catch (e) { console.warn('road work', e.message); }
 }
-setInterval(() => { if (!document.hidden) loadWork(); }, 1800e3);
+setInterval(() => { if (!document.hidden || S.nav) loadWork(); }, 900e3);
 function workList() {
   const i = S.workInfo, list = S.work.map((w, k) => [w, k]).filter(([w]) => w.end > S.d && (!w.to || w.to > S.plan.sched.eta(w.d)) && w.from < S.plan.sched.eta(w.d));
-  return (list.length ? '<h3>Road work</h3>' + list.map(([w, k]) => `<div class="row"><span class="ic">${w.closed ? '⛔' : '🚧'}</span><span class="grow"><b>${esc(w.roads[0])}${w.closed ? ': all lanes closed' : w.ramp ? ': ramp work' : w.lanes === 'some-lanes-closed' ? ': lane closed' : ''}</b><small>${miles(w.d - S.d)} ahead · ${esc(townAt(w.d))}<br>${esc(w.text)}</small>${w.closed ? `<button class="wide" data-avoid="${k}">Route around it</button>` : ''}</span></div>`).join('') : '')
+  return (list.length ? '<h3>Road work</h3>' + list.map(([w, k]) => `<div class="row"><span class="ic">${w.closed ? '⛔' : workName(w).split(' ')[0]}</span><span class="grow"><b>${esc(w.roads[0])}${w.closed ? ': all lanes closed' : w.ramp ? ': ramp work' : w.note ? `: ${w.maybe ? 'possible ' : ''}${w.note}` : ''}</b><small>${miles(w.d - S.d)} ahead · ${esc(townAt(w.d))}<br>${esc(w.text)}</small>${w.closed ? `<button class="wide" data-avoid="${k}">Route around it</button>` : ''}</span></div>`).join('') : '')
     + `<p class="dim"><small>${i?.states.length ? `Road work covers ${esc(i.states.join(', '))} only${i.failed.length ? ` (${esc(i.failed.join(', '))} isn't answering)` : ''}.` : 'The states on this route don\'t publish open road work data.'}</small></p>`;
 }
 
@@ -1910,7 +1912,10 @@ function onFix(g) {
     if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
     speakGuidance();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
-    const w = S.work.find(w => !w.said && w.d - S.d < 2 * MI && w.d > S.d); if (w && g.speed > 13) { w.said = true; say(`${w.closed ? 'Road closure reported' : 'Road work'} in ${spokenMiles(w.d - S.d)}.`); }
+    if (g.speed > 13) for (const w of S.work) {
+      if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;
+      const line = P.workCall(w, S.d, workSaid, { turnBefore: route().steps.some(s => s.d > S.d && s.d < w.d + MI) }); if (line) { say(line); break; }
+    }
   } else if (g.speed > 4 && !active().some(s => s.at)) reroute(); // creeping around a parking lot isn't a new route
   if (P.speedAlert(speeding, { mph: g.speed == null ? null : g.speed * 2.23694, limit: limitHere(), t: g.t, margin: S.set.chime })) chime();
   loadLimits(); renderGauge(); renderBanner(); renderNear();

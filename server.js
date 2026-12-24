@@ -10,6 +10,7 @@ import path from 'node:path';
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
+import { EVENTS, laneNote, parseEvents } from './lib/work.js';
 import { bearing, haversine, pointAt, project, samplePoints, schedule } from './lib/plan.js';
 import { sameDay, timeline } from './lib/days.js';
 import { parseReport } from './lib/wydot.js';
@@ -589,17 +590,26 @@ const WORK = [
   ['Idaho', [-117.3, 41.9, -111, 49.1], 'https://511.idaho.gov/api/wzdx'],
   ['Washington', [-125, 45.5, -116.9, 49.1], 'https://wzdx.wsdot.wa.gov/api/v4/WorkZoneFeed'],
   ['Oregon', [-124.7, 41.9, -116.4, 46.3], '/WZDx/v4.0/Workzones', 'OR'], // through Oregon's key
+  ['Utah', [-114.1, 36.9, -109, 42.1], EVENTS.UT, 'UT'],
+  ['Idaho incidents', [-117.3, 41.9, -111, 49.1], EVENTS.ID, 'ID'], // its road work comes from the open feed above
 ];
 const workCache = new Map();
 async function workFeed([state, , url, needs]) {
-  const c = workCache.get(state); if (c && now() - c.at < (c.bad ? 120 : 1800)) return c;
+  const events = Object.values(EVENTS).includes(url), c = workCache.get(state); if (c && now() - c.at < (c.bad ? 120 : events ? 300 : 1800)) return c;
   try {
+    if (events) {
+      const base = process.env.STORMWINDOW_511_URL ? `${process.env.STORMWINDOW_511_URL}/${needs}/event` : url;
+      const text = await (await get(`${base}?${new URLSearchParams({ key: (await readKeys())[needs], format: 'json' })}`, { timeout: 15000 })).text();
+      let rows; try { rows = JSON.parse(text); } catch { throw new Error('not a list of events'); }
+      workCache.set(state, { at: now(), list: parseEvents(state.split(' ')[0], rows, now(), { work: needs !== 'ID' }) });
+      return workCache.get(state);
+    }
     const j = await (await (needs ? askOregon(url, (await readKeys())[needs], 'application/json') : get(url, { timeout: 15000 }))).json(), list = [];
     for (const f of j.features ?? []) {
       const p = f.properties ?? {}, core = p.core_details ?? {}, g = f.geometry; if (!g || (core.event_type && core.event_type !== 'work-zone')) continue;
       const from = Date.parse(p.start_date) / 1000 || 0, to = Date.parse(p.end_date) / 1000 || Infinity; if (to < now() || from > now() + 4 * 86400) continue;
       const pts = g.type === 'MultiLineString' ? g.coordinates.flat() : g.type === 'Point' ? [g.coordinates] : g.coordinates; if (!Array.isArray(pts?.[0])) continue;
-      list.push({ state, roads: (core.road_names ?? []).map(String), dir: core.direction, text: String(core.description ?? '').trim().slice(0, 300), closed: p.vehicle_impact === 'all-lanes-closed', lanes: p.vehicle_impact, from, to: Number.isFinite(to) ? to : null, pts: [pts[0], pts[pts.length >> 1], pts.at(-1)].map(x => [+x[0], +x[1]]) });
+      list.push({ state, roads: (core.road_names ?? []).map(String), dir: core.direction, text: String(core.description ?? '').trim().slice(0, 300), kind: 'work', ...laneNote(core.description, p.lanes, p.vehicle_impact ?? ''), closed: p.vehicle_impact === 'all-lanes-closed', lanes: p.vehicle_impact, from, to: Number.isFinite(to) ? to : null, pts: [pts[0], pts[pts.length >> 1], pts.at(-1)].map(x => [+x[0], +x[1]]) });
     }
     workCache.set(state, { at: now(), list });
   } catch (e) { workCache.set(state, { at: now(), list: c?.list ?? [], bad: true }); console.warn('road work', state, e.message); }
@@ -611,7 +621,7 @@ async function apiRoadwork(b) {
   for (let i = 1; i < b.path.length; i++) { const [p, q] = [b.path[i - 1], b.path[i]], n = Math.max(1, Math.ceil(haversine(p, q) / 2000)); for (let k = 0; k <= n; k++) on.add(cell(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n)); }
   const keys = await readKeys(), feeds = WORK.filter(([, x, , needs]) => (!needs || keys[needs]) && b.path.some(p => p[0] > x[0] && p[0] < x[2] && p[1] > x[1] && p[1] < x[3])), got = await Promise.all(feeds.map(workFeed));
   const near = p => { for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) if (on.has(cell(p[0] + a / 20, p[1] + c / 20))) return true; return false; };
-  return { states: feeds.map(f => f[0]), failed: feeds.filter((f, i) => got[i].bad).map(f => f[0]), work: got.flatMap(g => g.list).filter(w => near(w.pts[0]) && near(w.pts.at(-1))).slice(0, 800) };
+  return { states: [...new Set(feeds.map(f => f[0].replace(' incidents', '')))], failed: feeds.filter((f, i) => got[i].bad).map(f => f[0]), work: got.flatMap(g => g.list).filter(w => near(w.pts[0]) && near(w.pts.at(-1))).slice(0, 800) };
 }
 
 // ---- Wyoming's own report on I-80, section by section ----
