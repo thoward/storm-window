@@ -53,6 +53,15 @@ All optional, and off until turned on in Setup. All nationwide.
 
 Idaho publishes a map layer of its highway history signs, with titles, positions, status and the full wording: `HistoricalMarkerSigns_ViewLayer` on ArcGIS, 317 records, 280 marked active (checked 2026-12). It states no license, so ask the Idaho Transportation Department before copying the wording. OpenStreetMap has some markers with an `inscription` tag, but coverage is thin and many are plaques. No national open set has been found yet. The plan is to use markers as a list of places and subjects, and write a story for each.
 
+### Signed viewpoints and markers (started)
+
+Of 166 viewpoints found along the St. Louis to Portland trip, one scored high enough for an alert, because most have no name in OpenStreetMap. A road sign is good evidence that a place is worth a stop.
+
+- **Oregon** publishes its highway sign inventory with the wording, position, milepost and side of the road: layer 116 (`Signs`) of `gis.odot.state.or.us/arcgis1006/rest/services/transgis/catalog/MapServer`. About 1,550 signs mention a viewpoint, history, scenery or an overlook (checked 2026-12). `RDWY_ID` 2 looks like the decreasing-milepost side, which is westbound on I-84. Three places from it are in `picks.json` by hand.
+- **Next:** read these signs with a script, group each run ("1 mile", "next right", arrow) into one place, and lift the score of any viewpoint that has a sign. Skip byway shields and business signs.
+- **Utah:** `MonumentsAndMarkers` on ArcGIS, statewide, with name, theme and position. **Colorado:** `Scenic_Overlooks` on `maps.codot.gov`. **Wyoming:** the state parks office has a database of over 1,000 markers, download not found. **Idaho:** see above. **Montana:** a marker layer exists but refused a plain request. Check each license before use.
+- **National:** no open set of roadside markers found. The Historical Marker Database is broad, so ask them about reuse. The National Park Service has a National Register download and Oregon Trail auto tour guides. Other states may publish sign inventories like Oregon's.
+
 ### Later: spoken citations
 
 Sources are listed with each story in the app and aren't read aloud. Worth exploring: how to credit them by ear without breaking the mood. Ideas: one short line at the end ("That's from the Idaho State Historical Society"), only inside "Tell me more", or a "Where's that from?" button. Say the publisher and leave out the link. Stories resting on a single source, such as `boise-name`, should get a second one first.

@@ -1556,7 +1556,7 @@ async function loadSights() {
 }
 function placeSights() {
   const r = route(); if (!r) return; placeFavs(); placeBorders(); placeLands(); placeTales(); placeWild();
-  S.sights = [...rawSights, ...picks ?? []].map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
+  S.sights = [...rawSights, ...(picks ?? []).filter(p => P.reachable(r, p))].map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
     // The better it is, the farther off the road it may be.
     .filter(p => p.off < (p.score >= 5 ? 20e3 : p.score >= 3 ? 9e3 : 4e3) && p.d > 1000 && p.d < r.dist - 1000 && !(p.off > 4000 && p.d < 3000)).sort((a, b) => a.d - b.d);
 }

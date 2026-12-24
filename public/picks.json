@@ -1,11 +1,14 @@
 {
- "about": "Interesting places added by hand, because the map data doesn't have them or the filters skip them. Same shape as the ones the laptop finds. Positions read from USGS aerial photos.",
+ "about": "Interesting places added by hand, because the map data doesn't have them or the filters skip them. Same shape as the ones the laptop finds. Positions come from USGS aerial photos, OpenStreetMap or Oregon's highway sign inventory. `way` is the compass direction you must be heading to reach it.",
  "places": [
   { "id": "pick-baker-chinese-cemetery", "name": "Chinese Cemetery", "type": "history", "label": "Historic site", "base": 2.4, "score": 5.4, "min": 20, "lon": -117.80781, "lat": 44.78214, "town": "Baker City, OR", "long": true,
     "text": "Baker City's Chinese community buried its dead here, on a hillside that was then outside of town. About 46 people were laid to rest. Most were later returned to China, as was the custom, and one marked grave remains. A small prayer pavilion made in China, footpaths and two signs tell the story. Free, and open any time.",
     "site": "https://traveloregon.com/things-to-do/culture-history/historic-sites-oregon-trail/chinese-cemetery/", "checked": "2026-12" },
   { "id": "pick-baker-windmill", "name": "Broken Windmill", "type": "sight", "label": "Curiosity", "base": 2, "score": 5, "min": 10, "lon": -117.80837, "lat": 44.78217, "town": "Baker City, OR", "long": true,
     "text": "A Dutch-style windmill, four or five stories tall and falling apart. It's thought that John Bootsma, a local man of Dutch descent, built it to advertise homes he planned nearby. The homes never took off, and the windmill has been left to the weather since his death in 2010. Look from the road: nothing says it's open to visitors.",
-    "site": "https://www.travelgumbo.com/the-broken-windmill-baker-city/", "checked": "2026-12" }
+    "site": "https://www.travelgumbo.com/the-broken-windmill-baker-city/", "checked": "2026-12" },
+  {"id": "pick-perry-arch", "name": "Perry Arch Bridge Viewpoint", "type": "history", "label": "Historic bridge", "base": 2.4, "score": 5.4, "min": 15, "lon": -118.1565, "lat": 45.34654, "town": "La Grande, OR", "long": true, "text": "A signed viewpoint for the Upper Perry Arch Bridge, at exit 257. It was designed by Conde McCullough, the engineer behind Oregon's famous coast bridges, and its arches cross both the Grande Ronde River and the railroad.", "site": "https://www.hmdb.org/m.asp?m=111442", "checked": "2026-12"},
+  {"id": "pick-cabbage-west", "name": "Cabbage Hill Viewpoint", "type": "viewpoint", "label": "Viewpoint", "base": 2.4, "score": 5.6, "min": 10, "lon": -118.62134, "lat": 45.58462, "way": 300, "town": "Pendleton, OR", "long": true, "text": "A signed pull-off from the westbound lanes near milepost 222, high on Cabbage Hill, looking out over the wheat country around Pendleton. It's on a long, steep downgrade, and the signs start a mile ahead.", "checked": "2026-12"},
+  {"id": "pick-columbia-136", "name": "Columbia River Viewpoint", "type": "viewpoint", "label": "Viewpoint", "base": 2.4, "score": 5.2, "min": 10, "lon": -120.2313, "lat": 45.71733, "way": 265, "town": "Arlington, OR", "long": true, "text": "A signed viewpoint beside the westbound lanes near milepost 136, along the Columbia. The signs start a mile and a half ahead.", "checked": "2026-12"}
  ]
 }
