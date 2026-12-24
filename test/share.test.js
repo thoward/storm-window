@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { keepStops } from '../lib/plan.js';
 import assert from 'node:assert/strict';
-import { shares, shareServer, blur, publicRoute, cleanHere, cleanTip, offRoute, detourMin, about } from '../lib/share.js';
+import { shares, shareServer, blur, publicRoute, cleanHere, cleanTip, offRoute, detourMin, about, talesFor } from '../lib/share.js';
 const now = () => Date.now() / 1000, town = () => 'Laramie, WY', fix = { lon: -105.59123, lat: 41.31456, moving: true, arrive: now() + 9000, left: 1e5, next: [{ kind: 'gas', town: 'Rawlins', at: now(), name: 'Exact Lot 7' }], secret: 'x', speed: 40 };
 const book = () => shares({ file: '', load: {}, save: async () => {}, townOf: town }), ROOT = new URL('..', import.meta.url).pathname;
 test('only listed fields are shared, and never speed', () => { const h = cleanHere(fix); assert.ok(!('secret' in h) && !('speed' in h) && !('name' in h.next[0])); assert.equal(cleanHere({ lon: 'a', lat: 1 }), null); });
@@ -90,4 +90,13 @@ test('where they are: looked up from the spot the link shows, and vague when par
     assert.equal((await fetch(u)).status, 429); assert.equal((await fetch(u, { method: 'POST' })).status, 405);
   } finally { srv.close(); srv.closeAllConnections(); }
   const w = await about({ ...fix, area: false, t: 1 }, look); assert.equal(w.county, 'Albany County'); assert.equal(await about(null, look), null);
+});
+
+test('friends get the story playing in the car, and never while the car is parked on a private link', async () => {
+  const b = book(); await b.change({ do: 'add', who: 'Sam', exact: false }); const tk = b.view().list[0].token, s = b.find(tk);
+  b.here({ ...fix, moving: true, t: Date.now() / 1000, tale: 'echo' }); assert.equal(b.state(s, 0).tale.id, 'echo'); assert.deepEqual(b.told().map(x => x.id), ['echo']);
+  b.here({ ...fix, moving: true, t: Date.now() / 1000, tale: '<b>' }); assert.equal(b.state(s, 0).tale, null); assert.equal(b.told().length, 1);
+  const list = [{ id: 'echo', title: 'E', place: 'P', at: [-100.5, 41], text: ['x'], src: [] }, { id: 'far', title: 'F', place: 'P', at: [-80, 41], text: ['x'], src: [] }], n = 101, r = { coords: Array.from({ length: n }, (_, i) => [-100 - i / 100, 41]), cumD: Array.from({ length: n }, (_, i) => i * 839), dist: 83900 };
+  const got = talesFor({ route: r }, null, null, list, b.told()); assert.deepEqual(got.map(x => x.id), ['echo']); assert.ok(got[0].told); assert.ok(!('at' in got[0]));
+  assert.deepEqual(talesFor({ route: r }, { days: [{ id: 'a', state: 'done' }, { id: 'b', state: 'now' }] }, () => null, list).map(x => [x.id, x.day]), [['echo', 2]]);
 });

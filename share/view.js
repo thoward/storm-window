@@ -1,5 +1,6 @@
 import * as maplibregl from '/maplibre-gl.mjs';
 import { at, scale, tripDays } from '/times.js?7';
+import { sentences } from '/aloud.js?1';
 maplibregl.setWorkerUrl('/maplibre-gl-worker.mjs');
 const $ = id => document.getElementById(id), base = location.pathname.replace(/\/$/, ''), now = () => Date.now() / 1000;
 const span = s => s < 90 ? 'just now' : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`, mi = m => `${Math.round(m / 1609.344).toLocaleString()} mi`;
@@ -77,8 +78,8 @@ function trip() {
   const top = $('trip').scrollTop; $('list').replaceChildren(...out); $('trip').scrollTop = top;
 }
 $('key').append('Road colors:', ...[['clear', COLOR[0]], ['minor', COLOR[1]], ['slow down', COLOR[2]], ['hazardous', COLOR[3]], ['severe', COLOR[4]], ['driven', GRAY]].flatMap(([t, c]) => { const i = document.createElement('i'); i.style.background = c; return [i, t]; }), '. Times are in your time zone.');
-const tab = t => { for (const [sec, btn] of [['chat', 'tChat'], ['trip', 'tTrip'], ['place', 'tPlace']]) { $(sec).hidden = sec !== t; $(btn).setAttribute('aria-pressed', sec === t); } if (t === 'chat') $('msgs').scrollTop = 1e9; if (t === 'place') lookAround(); };
-$('tTrip').onclick = () => tab('trip'); $('tChat').onclick = () => tab('chat'); $('tPlace').onclick = () => tab('place'); $('again').onclick = () => lookAround();
+const tab = t => { for (const [sec, btn] of [['chat', 'tChat'], ['trip', 'tTrip'], ['place', 'tPlace'], ['tales', 'tTales']]) { $(sec).hidden = sec !== t; $(btn).setAttribute('aria-pressed', sec === t); } if (t === 'chat') $('msgs').scrollTop = 1e9; if (t === 'place') lookAround(); if (t === 'tales') loadTales(); };
+$('tTrip').onclick = () => tab('trip'); $('tChat').onclick = () => tab('chat'); $('tPlace').onclick = () => tab('place'); $('again').onclick = () => lookAround(); $('tTales').onclick = () => tab('tales');
 /** County, land and history where they are now. Everything is put in as text, never as markup. */
 let looking = false;
 async function lookAround() {
@@ -125,7 +126,7 @@ async function tick() {
   try {
     if (now() - routeAt > 55) { const r = await fetch(`${base}/route?have=${tag}`); if (r.ok) { const j = await r.json(); routeAt = now(); if (!j.same) { line = j; tag = j.tag; draw(); } } } if (rain && now() - rainAt > 300) radar();
     const r = await fetch(`${base}/state?after=${last}`); if (r.status === 404) { $('who').textContent = 'This link has ended'; $('where').textContent = ''; clearInterval(timer); return; }
-    const s = await r.json(); here = s.here; limit = s.limit; who = s.name; text(s); car(); go(); slider(); show(s.msgs, !started); for (const id of s.added) { const p = $('msgs').querySelector(`[data-tip="${id}"]`); if (p && !p.querySelector('small')) { const e = document.createElement('small'); e.textContent = `✅ ${s.name} added this to the trip!`; p.append(e); if (started) fly('🎉'); } } started = true; $('note').textContent = '';
+    const s = await r.json(); here = s.here; limit = s.limit; who = s.name; text(s); inCar(s.tale); car(); go(); slider(); show(s.msgs, !started); for (const id of s.added) { const p = $('msgs').querySelector(`[data-tip="${id}"]`); if (p && !p.querySelector('small')) { const e = document.createElement('small'); e.textContent = `✅ ${s.name} added this to the trip!`; p.append(e); if (started) fly('🎉'); } } started = true; $('note').textContent = '';
     if (!$('emoji').childElementCount) for (const e of s.emoji) { const b = document.createElement('button'); b.type = 'button'; b.textContent = e; b.setAttribute('aria-label', `Send ${e}`); b.onclick = () => send(e); $('emoji').append(b); }
   } catch { $('note').textContent = 'Can\'t connect right now. Still trying.'; } finally { busy = false; }
 }
@@ -134,6 +135,40 @@ async function send(t, tip) {
   catch { $('note').textContent = 'That didn\'t send. Try again.'; return false; }
 }
 $('say').onsubmit = async e => { e.preventDefault(); const t = $('text').value.trim(); if (t && await send(t)) $('text').value = ''; };
+// ---- stories: the one playing in the car, and the rest of the trip's ----
+const tales = { list: [], at: 0, now: null, along: false, playing: null, shut: null }, hears = 'speechSynthesis' in window, el = (n, t, c) => { const e = document.createElement(n); if (t) e.textContent = t; if (c) e.className = c; return e; }, btn = (t, fn) => { const b = el('button', t); b.type = 'button'; b.onclick = fn; return b; };
+async function loadTales() { try { const r = await fetch(`${base}/stories`); if (r.ok) { tales.list = (await r.json()).stories; tales.at = now(); } } catch { /* the next look will do */ } showTales(); }
+/** The driver's phone says which story it's telling. Anyone listening along hears it from the start. */
+async function inCar(t) {
+  const id = t?.id ?? null; if (id === tales.now) return; if (!id) { tales.now = null; return showNow(); }
+  if (!tales.list.some(x => x.id === id && x.told)) await loadTales(); const x = tales.list.find(x => x.id === id); if (!x) return;
+  tales.now = id; tales.shut = null; if (tales.along && !tales.playing) play(x); showNow(); showTales();
+}
+function play(x) {
+  hush(); if (!hears) return; const parts = sentences([x.title, ...x.text, ...x.more]), me = tales.playing = { x }; let i = 0;
+  // One sentence at a time: some browsers go silent partway through long ones.
+  const next = () => { if (tales.playing !== me) return; if (i >= parts.length) { tales.playing = null; showNow(); return showTales(); } const u = me.u = new SpeechSynthesisUtterance(parts[i++]); u.onend = next; u.onerror = () => { if (tales.playing === me) { tales.playing = null; showNow(); showTales(); } }; speechSynthesis.speak(u); };
+  next(); showNow(); showTales();
+}
+function hush() { tales.playing = null; if (hears) speechSynthesis.cancel(); }
+const stop = () => { hush(); showNow(); showTales(); };
+/** Stays up after the story ends in the car, so there's time to say something about it. */
+function showNow() {
+  const x = tales.playing?.x ?? tales.list.find(x => x.id === tales.now) ?? tales.last, box = $('now'); tales.last = x; box.hidden = !x || tales.shut === x.id; if (box.hidden) return;
+  const on = tales.playing?.x === x, top = el('div', '', 'top'), t = el('div'), row = el('div', '', 'chips'); t.append(el('small', `🎧 ${x.id === tales.now ? 'Playing in the car' : on ? 'Playing here' : 'Story'} · ${x.place}`), el('b', x.title)); const c = btn('✕', () => { tales.shut = x.id; stop(); }); c.setAttribute('aria-label', 'Close'); top.append(t, c);
+  if (hears) row.append(on ? btn('⏹ Stop', stop) : btn('▶ Listen', () => play(x)));
+  for (const r of ['❤️ Loved this one', '🤯 I never knew that']) row.append(btn(r, async e => { const b = e.currentTarget; b.disabled = true; if (await send(`${r.slice(r.indexOf(' ') + 1)}: “${x.title}”`)) b.textContent = 'Sent ✓'; else b.disabled = false; }));
+  box.replaceChildren(top, row);
+}
+function showTales() {
+  $('along').hidden = !hears; $('along').setAttribute('aria-pressed', tales.along); $('along').textContent = tales.along ? '🎧 Listening along. Turn off' : '🎧 Listen along'; $('alongNote').textContent = !hears ? 'This browser can\'t read aloud, but you can read them all here.' : tales.along ? 'When a story starts in the car, it starts here too. Keep this page open.' : `Hear each story as it plays in ${who || 'the driver'}'s car.`;
+  const open = new Set([...document.querySelectorAll('#taleList details[open]')].map(d => d.dataset.id)), out = [], told = tales.list.filter(x => x.told).sort((a, b) => b.told - a.told), left = tales.list.filter(x => !x.told);
+  const item = x => { const d = el('details'), s = el('summary'); d.dataset.id = x.id; d.open = open.has(x.id); s.append(el('b', x.title), el('span', [x.place, x.told && `played ${clock(x.told)}`].filter(Boolean).join(' · '))); d.append(s); for (const p of [...x.text, ...x.more]) d.append(el('p', p)); if (hears) d.append(tales.playing?.x.id === x.id ? btn('⏹ Stop', stop) : btn('▶ Listen', () => play(x))); const src = el('small', 'Sources: '); x.src.forEach(([n, u], i) => { if (i) src.append(', '); if (!/^https:/.test(u)) return src.append(n); const a = el('a', n); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; src.append(a); }); d.append(src); return d; };
+  if (told.length) out.push(el('h3', 'Played so far'), ...told.map(item)); let day; if (left.length) { const all = el('details', '', 'all'); all.dataset.id = '*'; all.open = open.has('*') || !told.length && left.length < 6; all.append(el('summary', `More along this trip (${left.length})`)); for (const x of left) { if (x.day && x.day !== day) all.append(el('h3', `Day ${day = x.day}`)); all.append(item(x)); } out.push(all); }
+  if (!out.length) out.push(el('p', tales.at ? 'No stories on this trip yet.' : 'Looking…')); const y = $('tales').scrollTop; $('taleList').replaceChildren(...out); $('tales').scrollTop = y;
+}
+$('along').onclick = () => { tales.along = !tales.along; if (!tales.along) return stop(); const x = tales.list.find(x => x.id === tales.now); if (x) play(x); else { speechSynthesis.speak(new SpeechSynthesisUtterance('Listening along.')); showTales(); } };
+addEventListener('pagehide', hush);
 // ---- suggesting a stop ----
 const mins = m => m < 1 ? 'a minute' : m < 90 ? `${m} min` : `${Math.round(m / 6) / 10} hours`;
 let limit = null, who = '', picked = null, pin = null, before = true;

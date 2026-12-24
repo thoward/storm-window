@@ -162,3 +162,8 @@ Steps 1–4 are the useful minimum for choosing a mode per trip.
 - **Restart by itself** if the laptop server crashes. Nothing does this today.
 - **Oregon road reports** (TripCheck) aren't covered.
 - **Repeat the last announcement:** a big "Say it again" button, showing the words too. `say()` in `public/app.js` already keeps the last text in `spoken`; store when and where it was said as well, so distances can be corrected ("in 2 miles" may be half a mile by the time it's repeated), and keep the last few for looking back.
+
+## Later: talking with friends out loud
+
+- **Voice notes.** A friend records from their link and the driver hears their own voice, in line with directions and alerts. Speech at 24 kbit/s is about 90 KB for 30 seconds. Cap the length, and delete each note soon after it's heard unless it's kept.
+- **A live audio room.** WebRTC sends sound straight between people, so there's nothing to store. One-on-one can be direct; a group needs a relay (an SFU), which suits the Cloudflare version. Open questions: phone browsers drop the microphone in the background, a car's Bluetooth switches to call quality while its mic is on, directions have to duck the room, and it has to rejoin by itself after dead spots.

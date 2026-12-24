@@ -1,14 +1,15 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex">
-<title>Road trip, live</title><link rel="stylesheet" href="/maplibre-gl.css"><link rel="stylesheet" href="/view.css?10"></head>
+<title>Road trip, live</title><link rel="stylesheet" href="/maplibre-gl.css"><link rel="stylesheet" href="/view.css?11"></head>
 <body><div id="map"></div><div id="fly" aria-hidden="true"></div>
 <header><b id="who">Finding them…</b><span id="where"></span><span id="hazard" hidden></span></header>
 <div id="tools"><button id="center" type="button" aria-label="Center on the car">◎</button><button id="radar" type="button" aria-pressed="true" aria-label="Rain and snow radar">🌧️</button></div>
 <footer><div id="days"><button type="button" id="prev" aria-label="Day before">‹</button><b id="leg"></b><button type="button" id="next" aria-label="Day after">›</button><button type="button" id="whole" aria-pressed="false">Whole trip</button></div>
 <div id="time"><canvas id="bar"></canvas><input id="slide" type="range" min="0" max="1000" step="1" aria-label="Move through the trip"></div>
 <div id="then" role="status"><span id="thenText"></span><button type="button" id="live">Back to now</button></div><div id="facts"></div><div id="stops"></div>
-<nav id="tabs"><button type="button" id="tChat" aria-pressed="true">💬 Chat</button><button type="button" id="tTrip" aria-pressed="false">📋 Details</button><button type="button" id="tPlace" aria-pressed="false">📍 Where</button></nav>
+<section id="now" hidden aria-live="polite"></section><nav id="tabs"><button type="button" id="tChat" aria-pressed="true">💬 Chat</button><button type="button" id="tTrip" aria-pressed="false">📋 Details</button><button type="button" id="tPlace" aria-pressed="false">📍 Where</button><button type="button" id="tTales" aria-pressed="false">🎧 Stories</button></nav>
 <section id="place" hidden><div id="about" aria-live="polite"></div><button type="button" id="again">Look again</button></section>
+<section id="tales" hidden><button type="button" id="along" aria-pressed="false">🎧 Listen along</button><p id="alongNote"></p><div id="taleList"></div></section>
 <section id="trip" hidden><div id="list"></div><p id="key"></p></section>
 <section id="chat"><div id="msgs" aria-live="polite"></div><div id="emoji"></div><button id="suggest" type="button">💡 Suggest a stop</button>
 <form id="say"><input id="text" maxlength="280" placeholder="Send a message" aria-label="Message" autocomplete="off"><button type="submit">Send</button></form><small id="note"></small></section>
@@ -17,4 +18,4 @@
 <small id="tipNote">Search, or tap a spot on the map.</small><div id="found"></div>
 <form id="pick" hidden><input id="pName" maxlength="80" placeholder="What's here?" aria-label="Name of the place" autocomplete="off"><small id="pOff"></small><input id="pNote" maxlength="280" placeholder="Why it's worth it (optional)" aria-label="Note" autocomplete="off"><button type="submit" id="pSend">Send suggestion</button></form>
 <div id="sure" role="alert" hidden><p id="sureText"></p><button id="sureYes" type="button">Send anyway</button><button id="sureNo" type="button">Go back</button></div></section></footer>
-<script type="module" src="/view.js?10"></script></body></html>
+<script type="module" src="/view.js?11"></script></body></html>
