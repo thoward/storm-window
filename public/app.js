@@ -19,7 +19,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, speaker: '', teller: '', rate: 1, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, stories: 0, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, speaker: '', teller: '', rate: 1, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, stories: 0, autoplay: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -78,7 +78,7 @@ const townAt = d => {
 };
 let noticeTimer;
 function notice(msg, secs = 6) {
-  $('notice').textContent = msg; $('notice').hidden = !msg; clearTimeout(noticeTimer);
+  $('notice').textContent = msg; $('notice').hidden = !msg; $('notice').onclick = null; clearTimeout(noticeTimer);
   if (secs) noticeTimer = setTimeout(() => { $('notice').hidden = true; }, secs * 1000);
 }
 /** A question that answers itself: buttons, and it goes away if ignored. */
@@ -86,15 +86,24 @@ function ask(msg, acts, secs = 20) {
   notice(msg, secs); const pitch = Date.now() - spokenAt < 100 ? spoken : null; // what was just said about this
   for (const [label, fn] of acts) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { $('notice').hidden = true; if (pitch && /^(No thanks|Not today)$/.test(label)) unsay(pitch); fn(); }; $('notice').append(b); }
 }
+/** Things that are nice to know and nothing to do with driving. They only talk by themselves if that's wanted. */
+const talksFirst = () => !!(S.set.autoplay && S.set.voice);
+/** Something optional ahead: said and shown, or just shown with a way to hear it. */
+function offer(text, msg, acts, secs) {
+  if (talksFirst()) { say(text); return ask(msg, acts, secs); }
+  if (!window.speechSynthesis) return ask(msg, acts, secs);
+  const hear = () => { sayAsked(text); ask(msg, acts, secs); }; ask(msg, [['▶ Hear it', hear], ...acts], secs); $('notice').onclick = e => { if (e.target === $('notice')) hear(); };
+}
 /** Speaks as the chosen voice. If it's gone, or needs signal and there's none, the phone's usual one steps in. */
 function asVoice(u, id = S.set.speaker) {
   const v = id && speechSynthesis.getVoices().find(v => v.voiceURI === id), ok = v && (v.localService !== false || navigator.onLine);
   if (ok) { u.voice = v; u.lang = v.lang.replace(/_/g, '-'); } else u.lang = 'en-US'; u.rate = +S.set.rate || 1; return u;
 }
 let spoken = '', spokenAt = 0;
-function say(text) {
+const sayAsked = text => { unlockAudio(); say(text, true); }; // works with Voice off too, since it was asked for
+function say(text, asked = false) {
   spoken = text; spokenAt = Date.now(); console.log('[voice]', text);
-  if (!S.set.voice || !window.speechSynthesis) return;
+  if (!(S.set.voice || asked) || !window.speechSynthesis) return;
   if (reading?.u) { reading.u = null; speechSynthesis.cancel(); } // directions first; the reading picks up again after
   waiting.push(text); if (waiting.length === 1) soundLead(speakWaiting);
 }
@@ -952,10 +961,10 @@ const TABS = {
   stories(box) {
     const left = tales.list.filter(x => x.d > S.d || !S.nav), gone = tales.list.filter(x => S.nav && x.d <= S.d), row = x => `<details class="story"><summary><b>${esc(x.s.title)}</b><small>${esc(x.s.place)} · ${S.nav && x.d > S.d ? `${miles(x.d - S.d)} ahead · ` : ''}${Math.max(1, Math.round(T.length(x.s) / 60))} min${tales.told.has(x.s.id) ? ' · told' : ''}</small></summary>${[...x.s.text, ...(x.s.more ?? [])].map(t => `<p data-mute>${esc(t)}</p>`).join('')}<small>Sources: ${x.s.src.map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join(', ')}. Checked ${esc(x.s.checked)}.</small></details><div class="chips"><button type="button" data-tell="${esc(x.s.id)}">▶ Play</button>${x.s.stop && x.d > S.d ? `<button type="button" data-halt="${esc(x.s.id)}">Stop at ${esc(x.s.stop.name)}</button>` : ''}</div>`;
     const opened = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.id)); 
-    box.innerHTML = `<button class="wide" id="talesOn" aria-pressed="${!!S.set.stories}">${S.set.stories ? '🎧 Stories are on. Turn off' : '🎧 Turn stories on'}</button><p>Short stories about the places you pass. Directions and alerts always come first, and each story plays by itself just once.</p>${tales.quiet > now() ? `<button class="wide" id="talesBack">Quiet for ${span(tales.quiet - now())} more. Start again now</button>` : ''}`
+    box.innerHTML = `<button class="wide" id="talesOn" aria-pressed="${!!S.set.stories}">${S.set.stories ? '🎧 Stories are on. Turn off' : '🎧 Turn stories on'}</button><p>Short stories about the places you pass. Directions and alerts always come first. ${talksFirst() ? 'Each story plays by itself just once.' : 'When one comes up, tap it to hear it.'}</p>${S.set.stories ? `<button class="wide" id="talesAuto">${S.set.autoplay ? 'Playing by themselves. Ask me first' : 'Asking first. Play by themselves'}</button>` : ''}${tales.quiet > now() ? `<button class="wide" id="talesBack">Quiet for ${span(tales.quiet - now())} more. Start again now</button>` : ''}`
       + (left.length ? `<h3>Coming up</h3>${left.map(row).join('')}` : '') + (gone.length ? `<h3>Behind you</h3>${gone.reverse().map(row).join('')}` : '') + (tales.list.length ? '' : '<p>No stories on this route yet.</p>');
     box.querySelectorAll('.story').forEach((d, i) => { d.dataset.id = String(i); d.open = opened.has(String(i)); });
-    box.querySelector('#talesOn').onclick = () => { S.set.stories = S.set.stories ? 0 : 1; if (!S.set.stories && reading?.tale) stopReading(); unlockAudio(); saveSettings(); renderTab(); }; const b = box.querySelector('#talesBack'); if (b) b.onclick = () => { tales.quiet = 0; renderTab(); };
+    box.querySelector('#talesOn').onclick = () => { S.set.stories = S.set.stories ? 0 : 1; if (!S.set.stories && reading?.tale) stopReading(); unlockAudio(); saveSettings(); renderTab(); }; const au = box.querySelector('#talesAuto'); if (au) au.onclick = () => { S.set.autoplay = S.set.autoplay ? 0 : 1; saveSettings(); renderTab(); }; const b = box.querySelector('#talesBack'); if (b) b.onclick = () => { tales.quiet = 0; renderTab(); };
     const by = id => tales.list.find(x => x.s.id === id).s; box.querySelectorAll('[data-tell]').forEach(b => b.onclick = () => { openTab('stories'); tellTale(by(b.dataset.tell)); }); box.querySelectorAll('[data-halt]').forEach(b => b.onclick = () => stopAtTale(by(b.dataset.halt)));
   },
   passport(box) {
@@ -1015,6 +1024,7 @@ const TABS = {
       <label class="f">Speed limit changes<select data-s="limitCalls">${[[1, 'Announce big changes'], [2, 'Only when it drops'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.limitCalls ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Animal alerts<select data-s="game">${[[1, 'At the worst places and times'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">State lines and welcomes<select data-s="borders">${[[1, 'Announce and celebrate'], [2, 'Also big cities and reservations'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.borders ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Stories and places ahead<select data-s="autoplay">${[[1, 'Play by themselves'], [0, 'Show them, tap to hear']].map(([v, l]) => `<option value="${v}" ${v === +S.set.autoplay ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">New passport stamps<select data-s="stampFun">${[[1, 'Star and coin sound'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.stampFun ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">“Where am I?” in the menu<select data-s="whereAmI">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.whereAmI ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Public land on the map<select data-s="landMap">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.landMap ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1608,8 +1618,8 @@ async function watchSights() {
       const s2 = nextStep(); if (s2 && s2.d - S.d < v * 45) return;
       sightAt = now(); tellSight({ id: favKey(p) }, 'told');
       const exit = x.step?.exits ? `exit ${x.step.exits.split(';')[0]}` : 'the turn', extra = Math.round(x.sec / 60), hr = hoursAt(p, S.plan.sched.eta(p.d)), min = L.usualMinutes(p.uses);
-      say(`One of your favorites is ahead: ${p.name}. ${p.note ? `${p.note.replace(/[.!?]*$/, '')}. ` : ''}${hr.open === null && p.uses.includes('food') ? 'Its hours aren\'t listed. ' : ''}${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}${extra > 2 ? `, about ${extra} extra minutes of driving` : ''}.`);
-      ask(`★ ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, min); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, min)], ['Not today', () => {}]], 60);
+      offer(`One of your favorites is ahead: ${p.name}. ${p.note ? `${p.note.replace(/[.!?]*$/, '')}. ` : ''}${hr.open === null && p.uses.includes('food') ? 'Its hours aren\'t listed. ' : ''}${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}${extra > 2 ? `, about ${extra} extra minutes of driving` : ''}.`,
+        `★ ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, min); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, min)], ['Not today', () => {}]], 60);
       return;
     }
     for (const p of quiet ? [] : [...tips, ...near]) {
@@ -1621,8 +1631,8 @@ async function watchSights() {
       const s2 = nextStep(); if (s2 && s2.d - S.d < v * 45) return;
       sightAt = now(); tellSight(p, 'told');
       const beside = besideStop(p), exit = x.step?.exits ? `exit ${x.step.exits.split(';')[0]}` : 'the turn', extra = Math.max(1, Math.round(x.sec / 60));
-      say(`Possible stop: ${p.name}. ${firstLine(p)} ${beside ? `It's close to your stop at ${beside.name}. ` : ''}It adds about ${extra} minute${extra > 1 ? 's' : ''} of driving, and maybe ${spokenSpan(p.min * 60)} there. ${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}.`);
-      ask(`🔭 ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => { tellSight(p, 'no'); if (p.type === 'tip') tipStatus(+p.id.slice(4), 'no'); }]], 60);
+      offer(`Possible stop: ${p.name}. ${firstLine(p)} ${beside ? `It's close to your stop at ${beside.name}. ` : ''}It adds about ${extra} minute${extra > 1 ? 's' : ''} of driving, and maybe ${spokenSpan(p.min * 60)} there. ${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}.`,
+        `🔭 ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => { tellSight(p, 'no'); if (p.type === 'tip') tipStatus(+p.id.slice(4), 'no'); }]], 60);
       return;
     }
   } finally { sightTrying = false; }
@@ -2179,7 +2189,7 @@ function watchLands() {
   }
 }
 // ---- stories: told near the places they're about, only when turned on ----
-const tales = { id: null, data: null, list: [], zones: [], quiet: 0, last: 0, offer: null, told: new Set(JSON.parse(localStorage.getItem('talesTold') ?? '[]')) };
+const tales = { id: null, data: null, list: [], zones: [], quiet: 0, last: 0, offer: null, passed: new Set(), told: new Set(JSON.parse(localStorage.getItem('talesTold') ?? '[]')) };
 async function placeTales() {
   const r = route(); if (!r || tales.id === r.id) return; tales.id = r.id;
   try { tales.data ??= await (await fetch('/stories.json')).json(); if (route() === r) { tales.list = T.onRoute(r, tales.data.stories); tales.zones = T.quietOn(r, tales.data.quiet); } }
@@ -2190,7 +2200,8 @@ function watchTales() {
   if (reading?.tale && tales.zones.some(z => S.d >= z.a && S.d < z.b)) return stopReading();
   if (!S.set.stories || S.trip.paused || reading || waiting.length || window.speechSynthesis?.speaking || now() < tales.quiet || now() - tales.last < 60 || (S.gps?.speed ?? 0) < 8) return;
   const step = nextStep(); if (step && step.d - S.d < S.gps.speed * 45) return;
-  const x = T.pick(tales.list, tales.zones, S.d, tales.told, S.gps.speed); if (x) tellTale(x.s);
+  const x = T.pick(tales.list, tales.zones, S.d, new Set([...tales.told, ...tales.passed]), S.gps.speed); if (!x) return;
+  if (talksFirst()) return tellTale(x.s); tales.passed.add(x.s.id); tales.last = now(); taleCard(x.s, false, false, true); tales.offer = setTimeout(() => taleCard(null), 90e3); // shown once; still in the list if it's ignored
 }
 function tellTale(s, extra = false) {
   if (!window.speechSynthesis) return; stopReading(); tales.told.add(s.id); try { localStorage.setItem('talesTold', JSON.stringify([...tales.told].slice(-500))); } catch {}
@@ -2200,11 +2211,11 @@ function taleDone(s, extra) {
   tales.last = now(); if (extra || !s.more) return taleCard(null);
   taleCard(s, false, true); clearTimeout(tales.offer); tales.offer = setTimeout(() => { if (!reading) taleCard(null); }, 20000);
 }
-function taleCard(s, extra, over) {
+function taleCard(s, extra, over, ask = false) {
   clearTimeout(tales.offer); document.querySelector('.tale')?.remove(); if (!s) return;
   const e = document.createElement('div'); e.className = 'tale'; e.setAttribute('role', 'region'); e.setAttribute('aria-label', 'Story');
-  e.innerHTML = `<div><small>🎧 ${esc(s.place)}</small><b>${esc(s.title)}</b></div><div class="acts">${over ? '' : '<button type="button" data-a="skip">Skip</button>'}${s.more && !extra ? '<button type="button" data-a="more">Tell me more</button>' : ''}<button type="button" data-a="quiet">Quiet for 30 min</button></div>`;
-  e.onclick = ev => { const a = ev.target.dataset?.a; if (!a) return; if (a === 'more') return tellTale(s, true); if (a === 'quiet') { tales.quiet = now() + 1800; notice('No stories for 30 minutes.'); } tales.last = now(); stopReading(); }; $('top').append(e);
+  e.innerHTML = `<div><small>🎧 ${esc(s.place)}</small><b>${esc(s.title)}</b></div><div class="acts">${ask ? '<button type="button" data-a="play">▶ Play</button>' : ''}${over ? '' : `<button type="button" data-a="skip">${ask ? 'No thanks' : 'Skip'}</button>`}${s.more && !extra && !ask ? '<button type="button" data-a="more">Tell me more</button>' : ''}<button type="button" data-a="quiet">Quiet for 30 min</button></div>`;
+  e.onclick = ev => { const a = ev.target.dataset?.a ?? (ask ? 'play' : null); if (!a) return; if (a === 'play') return tellTale(s); if (a === 'more') return tellTale(s, true); if (a === 'quiet') { tales.quiet = now() + 1800; notice('No stories for 30 minutes.'); } tales.last = now(); stopReading(); }; $('top').append(e);
 }
 /** Adds the place in a story as a stop. */
 function stopAtTale(s) {
