@@ -47,7 +47,7 @@ All optional, and off until turned on in Setup. All nationwide.
 
 ## Stories
 
-`public/stories.json` holds short pieces written to be heard, each with a position, its sources and the month it was checked. `public/stories.js` decides when to tell one. The first set covers I-84 from Glenns Ferry to Multnomah Falls. Each is a rewrite from its sources in new words, except one poem from 1901, which is in the public domain. Review them about once a year, modern topics first.
+`public/stories.json` holds short pieces written to be heard, each with a position, its sources and the month it was checked. `public/stories.js` decides when to tell one. The first set covers I-84 from Glenns Ferry to Portland. Each is a rewrite from its sources in new words, except one poem from 1901, which is in the public domain. Review them about once a year, modern topics first.
 
 ### Roadside historical markers
 
