@@ -33,4 +33,4 @@ Still missing: ordinary gas stations (Shell, Exxon, Sinclair...) are left out on
 
 ## Speed limit accuracy
 
-Limits come from OpenStreetMap and sometimes disagree with the posted signs (seen on the December 2026 trip). Some stretches have none at all, such as about 23 and 48 miles of I-84 in western Idaho and eastern Oregon. Ideas: a one-tap "sign says something else" button that saves your correction with the place, and state DOT speed limit data where it exists.
+Limits come from OpenStreetMap and sometimes disagree with the posted signs (seen on the December 2026 trip). Some stretches have none at all, such as most of I-84 from Ontario to Baker City, Oregon (about 72 miles). Ideas: a one-tap "sign says something else" button that saves your correction with the place, and state DOT speed limit data where it exists.
