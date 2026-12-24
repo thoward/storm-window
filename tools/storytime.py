@@ -44,14 +44,14 @@ def sing(v,notes,seed,late=0):
     x=load(v);F=f0s(x);S=voiced(F);print(v,'len',round(len(x)/SR,2),'voiced',[(round(a/SR,2),round(b/SR,2)) for a,b in S],'f0',round(np.median([f[1] for f in F if f[2]>.6])))
     s1=S[0];s2=S[-1];rng=np.random.default_rng(seed);ph=rng.uniform(0,6.28);n1,n2,n3=notes
     lead=np.flatnonzero(abs(x)>.02)[0];on=x[lead:s1[0]];mid=x[s1[1]:s2[0]] if len(S)>1 else np.zeros(1)
-    M1=marks(x,F,*s1);M2=marks(x,F,*s2);D1,D2=.46,1.35
+    M1=marks(x,F,*s1);M2=marks(x,F,*s2);D1,D2=.46,.68
     def p1(t): return n1*(.94+.06*min(1,t/.05)) if t<.23 else n1+(n2-n1)*min(1,(t-.23)/.05)
-    def p2(t): return n3*(1-.09*np.exp(-t/.045))*(1+.013*min(1,max(0,t-.3)/.3)*np.sin(2*np.pi*5.6*t+ph))
+    def p2(t): return n3*(1-.09*np.exp(-t/.045))*(1+.013*min(1,max(0,t-.2)/.2)*np.sin(2*np.pi*5.6*t+ph))
     hold=lambda u: np.interp(u,[0,.1,.62,.86,1],[0,.16,.4,.74,1]) # sit on the "ah", then close to "eem"
     A=psola(x,M1,D1,p1,lambda u:u);B=psola(x,M2,D2,p2,hold)
     rm=lambda z:np.sqrt((z*z).mean());A*=.2/rm(A);B*=.2/rm(B)
     on=on[-int(.2*SR):]*.75;g=mid[-int(.09*SR):]*1.0
-    return on,fade(A,.006,.012),g,fade(B,.006,.28),late
+    return on,fade(A,.006,.012),g,fade(B,.006,.14),late
 def place(parts,out,t1,gain,pan):
     on,A,g,B,late=parts
     def put(y,t):
@@ -59,10 +59,10 @@ def place(parts,out,t1,gain,pan):
     put(on,t1-len(on)/SR);put(A,t1);t2=t1+.55;put(g,t2-len(g)/SR);put(B,t2)
 C4,E4,F4,G4,A4,C5=261.6,329.6,349.2,392.,440.,523.3
 def make(name,cast,k=1.):
-    out=np.zeros((2,int(2.6*SR)));H=[(G4,A4,C5),(E4,F4,G4),(C4,C4,E4)]
+    out=np.zeros((2,int(2.1*SR)));H=[(G4,A4,C5),(E4,F4,G4),(C4,C4,E4)]
     for i,(v,h) in enumerate(zip(cast,H)): place(sing(v,[q*k for q in h],i,[0,.008,.014][i]),out,.24,[.5,.42,.46][i],[.78,.45,1.12][i])
     t=np.arange(out.shape[1])/SR # soft vibraphone under it
-    for f,at in [(C4,.24),(E4,.24),(G4,.24),(F4,.47),(A4,.47),(C4,.79),(G4,.79),(C5,.79),(2*E4,.93),(2*G4,1.05),(2*C5,1.17)]:
+    for f,at in [(C4,.24),(E4,.24),(G4,.24),(F4,.47),(A4,.47),(C4,.79),(G4,.79),(C5,.79),(2*E4,.88),(2*G4,.97),(2*C5,1.06)]:
         d=t-at;e=np.where(d>0,np.exp(-d/.45)*np.minimum(1,d/.004),0)*(1+.25*np.sin(2*np.pi*6*t));out+=.035*e*(np.sin(2*np.pi*f*k*d)+.2*np.sin(2*np.pi*4*f*k*d)*np.exp(-np.maximum(d,0)/.1))
     wet=out.copy() # a small room
     for ms,g in [(23,.2),(37,.17),(53,.13),(79,.1),(113,.07),(151,.05)]:
@@ -70,4 +70,4 @@ def make(name,cast,k=1.):
     wet=np.tanh(wet*1.15);wet*=.85/abs(wet).max();o=(wet.T*32767).astype('<i2');w=wave.open(name+'.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(SR);w.writeframes(o.tobytes());w.close();return wet
 if __name__=='__main__':
     for n,c,k in [('trio',['Samantha','Karen','Tessa'],1.)]:
-        w=make(n,c,k);m=w.mean(0);seg=m[int(1.2*SR):int(1.7*SR)];S=abs(np.fft.rfft(seg*np.hanning(len(seg)),SR*2));f=np.arange(len(S))/2;pk=[(round(f[i]),round(S[i]/S.max(),2)) for i in range(400,3000) if S[i]==S[max(0,i-25):i+26].max() and S[i]>.12*S.max()];print(n,pk[:10])
+        w=make(n,c,k);m=w.mean(0);seg=m[int(1.0*SR):int(1.4*SR)];S=abs(np.fft.rfft(seg*np.hanning(len(seg)),SR*2));f=np.arange(len(S))/2;pk=[(round(f[i]),round(S[i]/S.max(),2)) for i in range(400,3000) if S[i]==S[max(0,i-25):i+26].max() and S[i]>.12*S.max()];print(n,pk[:10])
