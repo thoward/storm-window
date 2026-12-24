@@ -33,3 +33,8 @@ test('places: business details, with only web links kept as links', () => {
   assert.deepEqual(b, { name: 'Inn', town: 'Eden, ID', info: { address: '1 Main St', phone: '+1 208 555 0100', website: '', hours: '24/7', dogs: 'No dogs', fee: '' } });
   assert.deepEqual(cleanPlace({ ...base, info: b.info }).info, { address: '1 Main St', phone: '+1 208 555 0100', hours: '24/7', dogs: 'No dogs' });
 });
+test('a favorite within a short walk lifts the stop beside it', async () => {
+  const { nextDoor, rank } = await import('../lib/places.js'), at = (id, lat, x = {}) => ({ id, name: id, lon: -117.8078, lat, uses: [], bad: [], like: 1, ...x });
+  const stop = at('stop', 44.785), dog = at('dogwalk', 44.7821, { uses: ['dog', 'fun'] }), far = at('faraway', 44.8, { uses: ['food'] }), no = at('disliked', 44.7845, { like: -1, uses: ['food'] });
+  assert.deepEqual(nextDoor([far, dog, no], stop).map(f => f.id), ['dogwalk']); assert.equal(rank([far, no], stop), 0); assert.equal(rank([dog], stop), 2); assert.equal(rank([dog, at('stop', 44.785, { uses: ['gas'] })], stop), 4); assert.deepEqual(nextDoor([dog], dog), []);
+});

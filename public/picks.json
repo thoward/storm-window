@@ -1,0 +1,11 @@
+{
+ "about": "Interesting places added by hand, because the map data doesn't have them or the filters skip them. Same shape as the ones the laptop finds. Positions read from USGS aerial photos.",
+ "places": [
+  { "id": "pick-baker-chinese-cemetery", "name": "Chinese Cemetery", "type": "history", "label": "Historic site", "base": 2.4, "score": 5.4, "min": 20, "lon": -117.80781, "lat": 44.78214, "town": "Baker City, OR", "long": true,
+    "text": "Baker City's Chinese community buried its dead here, on a hillside that was then outside of town. About 46 people were laid to rest. Most were later returned to China, as was the custom, and one marked grave remains. A small prayer pavilion made in China, footpaths and two signs tell the story. Free, and open any time.",
+    "site": "https://traveloregon.com/things-to-do/culture-history/historic-sites-oregon-trail/chinese-cemetery/", "checked": "2026-12" },
+  { "id": "pick-baker-windmill", "name": "Broken Windmill", "type": "sight", "label": "Curiosity", "base": 2, "score": 5, "min": 10, "lon": -117.80837, "lat": 44.78217, "town": "Baker City, OR", "long": true,
+    "text": "A Dutch-style windmill, four or five stories tall and falling apart. It's thought that John Bootsma, a local man of Dutch descent, built it to advertise homes he planned nearby. The homes never took off, and the windmill has been left to the weather since his death in 2010. Look from the road: nothing says it's open to visitors.",
+    "site": "https://www.travelgumbo.com/the-broken-windmill-baker-city/", "checked": "2026-12" }
+ ]
+}

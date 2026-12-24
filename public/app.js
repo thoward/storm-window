@@ -1555,8 +1555,10 @@ const rankOf = p => p.score + (catOf(p.type) === 2 ? 3 : 0) + (besideStop(p) ? 2
 /** Within your limits for kind, detour and time there. */
 const fits = p => catOf(p.type) > 0 && detourSec(p) <= S.set.detour * (detours.get(p.id)?.route ? 60 : 90) && p.min <= S.set.visit;
 const tellSight = (p, how) => { sightTold.set(p.id, how); localStorage.setItem('sightTold', JSON.stringify([...sightTold].slice(-300))); };
+let picks = null; // added by hand, in picks.json
 async function loadSights() {
   const r = route(); if (!r || !S.set.sights || S.sightsFor === r.id) return;
+  try { picks ??= (await (await fetch('/picks.json')).json()).places; } catch {}
   clearTimeout(loadSights.t); let again = 0;
   try {
     const from = S.nav ? r.cumD.findIndex(d => d > S.d - 5000) : 0, j = await api('/api/sights', { path: r.coords.slice(Math.max(0, Math.min(from, r.coords.length - 2))) }, 30e3); if (route() !== r) return;
@@ -1568,7 +1570,7 @@ async function loadSights() {
 }
 function placeSights() {
   const r = route(); if (!r) return; placeFavs(); placeBorders(); placeLands(); placeTales(); placeWild();
-  S.sights = rawSights.map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
+  S.sights = [...rawSights, ...picks ?? []].map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
     // The better it is, the farther off the road it may be.
     .filter(p => p.off < (p.score >= 5 ? 20e3 : p.score >= 3 ? 9e3 : 4e3) && p.d > 1000 && p.d < r.dist - 1000 && !(p.off > 4000 && p.d < 3000)).sort((a, b) => a.d - b.d);
 }
@@ -1695,6 +1697,8 @@ function saveSpot() {
   if (!keepPlace(f)) return notice('That spot couldn\'t be saved.');
   notice('Spot saved. Add what it\'s good for, if you like.', 6); S.open = { fav: L.favOf(places, { ...f, fid: f.id }) }; S.tab = 'stops'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons();
 }
+/** Favorites a short walk from this stop: gas here, and a place for the dog across the road. */
+const nextDoorText = p => { const l = L.nextDoor(places, p); return l.length ? `<p><b>A short walk away</b>${l.map(f => `<br>★ ${esc(f.name)}${f.uses.length ? `, ${esc(f.uses.map(u => L.USES[u][1].toLowerCase()).join(' and '))}` : ''} <small>(${miles(P.haversine([f.lon, f.lat], [p.lon, p.lat]))})</small>`).join('')}</p>` : ''; };
 const mark = p => ({ 1: '★ ', '-1': '👎 ' })[L.favOf(places, p)?.like] ?? '';
 const useText = p => [p.uses.length && `Good: ${p.uses.map(u => L.USES[u][1].toLowerCase()).join(', ')}`, p.bad.length && `Bad: ${p.bad.map(u => L.USES[u][1].toLowerCase()).join(', ')}`].filter(Boolean).join('. ');
 const infoLines = i => !i ? '' : [i.address && esc(i.address), i.phone && `<a href="tel:${esc(i.phone.replace(/[^+\d]/g, ''))}">${esc(i.phone)}</a>`, i.website && `<a href="${esc(i.website)}" target="_blank" rel="noopener">Website</a>`, i.dogs && esc(i.dogs), i.fee && esc(i.fee)].filter(Boolean).join(' · ');
@@ -1789,7 +1793,7 @@ function stopDetail(box, o) {
   const change = o.min === 0 ? '' : exact.unknown > none.unknown + 0.5 ? 'Part of the later drive would fall beyond the forecast.' : exact.sum < none.sum * 0.85 ? 'Better weather than driving straight through.' : exact.sum > none.sum * 1.15 ? 'Worse weather than driving straight through.' : 'About the same weather as driving straight through.';
   $('sheetTitle').textContent = p.name;
   box.innerHTML = `<button class="wide" id="back">← ${o.back ? 'More places here' : 'All stops'}</button>
-    <p>${esc(p.town ?? townAt(p.d))} · ${miles(p.d - S.plan.sched.d0)} ahead · arrive ${clock(arrive, p.d)}${here ? `<br>${here.icon} ${esc(here.label)}, ${tempF(here.temp)} when you get there` : ''}${p.noToilets ? '<br>Parking only, no restrooms listed' : ''}${hoursAt(p, arrive).text ? `<br>${esc(hoursAt(p, arrive).text.replace(/^./, c => c.toUpperCase()))}` : ''}${p.unsure ? '<br>May be on the other side of the highway; check the signs' : ''}</p>${p.kind === 'sight' ? sightInfo(p, o.min) : favInfo(p, mine)}<button class="wide" id="star">${{ 1: '★ You like this. Change or add notes', '-1': '👎 You don\'t like this. Change it', 0: '📝 You have notes on this' }[L.favOf(places, p)?.like] ?? '☆ Rate or save this place'}</button>${mine && p.night ? `<label class="f">Leave in the morning at<select id="wake"><option value="">Set length instead</option>${[...Array(24)].map((_, h) => `<option value="${h}" ${h === p.wake ? 'selected' : ''}>${hourName(h)}</option>`).join('')}</select></label>` : ''}
+    <p>${esc(p.town ?? townAt(p.d))} · ${miles(p.d - S.plan.sched.d0)} ahead · arrive ${clock(arrive, p.d)}${here ? `<br>${here.icon} ${esc(here.label)}, ${tempF(here.temp)} when you get there` : ''}${p.noToilets ? '<br>Parking only, no restrooms listed' : ''}${hoursAt(p, arrive).text ? `<br>${esc(hoursAt(p, arrive).text.replace(/^./, c => c.toUpperCase()))}` : ''}${p.unsure ? '<br>May be on the other side of the highway; check the signs' : ''}</p>${p.kind === 'sight' ? sightInfo(p, o.min) : favInfo(p, mine)}${nextDoorText(p)}<button class="wide" id="star">${{ 1: '★ You like this. Change or add notes', '-1': '👎 You don\'t like this. Change it', 0: '📝 You have notes on this' }[L.favOf(places, p)?.like] ?? '☆ Rate or save this place'}</button>${mine && p.night ? `<label class="f">Leave in the morning at<select id="wake"><option value="">Set length instead</option>${[...Array(24)].map((_, h) => `<option value="${h}" ${h === p.wake ? 'selected' : ''}>${hourName(h)}</option>`).join('')}</select></label>` : ''}
     <div class="dwell"><button id="less" aria-label="Shorter stay">−</button><b aria-live="polite">${o.min ? span(o.min * 60) : 'No stop'}</b><button id="longer" aria-label="Longer stay">+</button></div>
     <div class="chips">${(p.kind === 'sight' ? [10, 20, 30, 60, 90] : p.kind === 'food' ? [20, 30, 45, 60, 90] : [15, 30, 60, 180, 240, 360]).map(m => `<button data-m="${m}" aria-pressed="${m === o.min}">${span(m * 60)}</button>`).join('')}</div>
     <h3>What that does to the rest of the drive</h3>
