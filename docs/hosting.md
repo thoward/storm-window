@@ -56,6 +56,7 @@ Update this table with what's learned once Cloudflare works.
 |---|---|---|
 | `trip.json` | Current trip | Yes |
 | `days.json` | The days of the current trip | Yes |
+| `passport.json` | Stamps: states, big cities, capitals and reservations visited, across all trips. One person's book; with accounts, one per profile (`lib/passport.js`) | Yes |
 | `saved.json` | Saved and recent trips | Yes |
 | `fuel.json`, `fuel/*.jpg` | Fuel log and photos | Yes |
 | `track.jsonl` | Drive log: location history | Yes |

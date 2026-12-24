@@ -694,7 +694,7 @@ function render() {
 }
 
 // ---- sheets ----
-const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', fuel: 'Fuel log', days: 'Days' };
+const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', passport: 'Passport', fuel: 'Fuel log', days: 'Days' };
 function openTab(t) { if (S.tab !== t) { showMenu(false); S.shareView = 'chat'; } S.open = null; S.tab = S.tab === t ? null : t; $('sheet').hidden = !S.tab; if (S.tab) { document.activeElement?.blur(); renderTab(); $('sheet').scrollTop = 0; } renderButtons(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || b.dataset.tab === 'settings' ? b.dataset.tab : 'plan'));
 $('sheetClose').onclick = () => openTab(S.tab);
@@ -860,6 +860,7 @@ const TABS = {
       ${d.state === 'next' ? `<label class="f">Leave at<select data-wake="${d.id}">${hours(d)}</select></label><div class="chips"><button data-work="${d.id}">Plan this day</button>${i === v.cur + 1 && !S.nav && !S.editDay ? `<button data-start="${d.id}">Drive this next</button>` : ''}<button data-drop="${d.id}" aria-label="Remove day ${i + 1}">Remove</button></div>` : ''}${d.state === 'now' && !d.end ? '' : ''}</div></div>`;
     box.innerHTML = (S.editDay ? `<p>You're planning ${esc(S.editDay.label)}.</p><button class="primary" id="dBack">Back to today</button>` : '') + (v.days.length ? `<p><b>Day ${v.cur + 1} of ${v.days.length}</b> · ${miles(total)} in all${end.end ? ` · ${esc(end.to)} about ${T(end.end, end.endOff)}` : ''}</p>${v.days.map(dayRow).join('')}` : '<p>Split a long trip into days. The route you have now becomes day 1.</p>')
       + (route() && !S.editDay ? `<h3>Add a day</h3><button class="wide" id="dAdd">Choose where to go next</button>${S.savedList?.trips.length ? `<label class="f">Or a saved route<select id="dSaved"><option value="">Choose</option>${S.savedList.trips.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}${v.days.length && v.days[v.cur]?.state === 'now' && !S.nav ? '<button class="wide" id="dDone">I\'m done driving for today</button>' : ''}` : '');
+    { const p = document.createElement('button'); p.className = 'wide'; p.textContent = '🛂 Passport: places you\'ve been'; p.onclick = () => openTab('passport'); box.append(p); }
     const q = s => box.querySelector(s), all = (s, f) => box.querySelectorAll(s).forEach(f), n = id => `day ${v.days.findIndex(d => d.id === id) + 1}`, go = b => daySend(b).then(() => { if (S.tab === 'days') renderTab(); }, e => notice(`That didn't work: ${e.message}`));
     all('[data-wake]', s => s.onchange = () => { s.blur(); go({ do: 'wake', id: s.dataset.wake, wake: +s.value }); }); all('[data-work]', b => b.onclick = () => workOn(b.dataset.work, n(b.dataset.work))); all('[data-start]', b => b.onclick = () => startDay(b.dataset.start, n(b.dataset.start).replace('d', 'D')));
     all('[data-drop]', b => b.onclick = () => { if (b.dataset.sure) go({ do: 'drop', id: b.dataset.drop }); else { b.dataset.sure = 1; b.textContent = 'Remove it?'; } });
@@ -926,6 +927,16 @@ const TABS = {
     if (chat || !v.list.length) { msgSeen = Math.max(msgSeen, v.msgs.at(-1)?.id ?? 0); localStorage.setItem('msgSeen', msgSeen); $('bMenu').classList.toggle('dot', unread() > 0); }
     const m = q('.msgs'); if (m) m.scrollTop = 1e9;
   },
+  passport(box) {
+    const v = S.pass; if (!v || now() - v.at > 60 && !v.busy) { if (v) v.busy = true; api('/api/passport', undefined, 15e3).then(j => { S.pass = { ...j, at: now() }; }, () => { S.pass = { ...(v ?? {}), at: now(), busy: false, bad: true }; }).finally(() => { if (S.tab === 'passport') renderTab(); }); }
+    if (!v?.trip) { box.innerHTML = v?.bad ? '<p>Can\'t reach the laptop right now.</p>' : '<p>Loading…</p>'; return; }
+    const date = t => new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' }), stamp = (x, on, under) => `<div class="stamp ${x.k}${on ? '' : ' ahead'}"><i>${x.icon}</i><b>${esc(x.n.replace(/ Reservation$/, ''))}</b><small>${under}</small></div>`;
+    const count = l => { const n = k => l.filter(x => x.k === k).length, w = (c, one, many) => c ? `${c} ${c === 1 ? one : many}` : ''; return [w(n('state'), 'state', 'states'), w(n('city'), 'city', 'cities'), w(n('res'), 'reservation', 'reservations')].filter(Boolean).join(', '); };
+    const { got, ahead } = v.trip, before = v.all.filter(x => !got.some(g => g.k === x.k && g.n === x.n && g.s === x.s) || x.times > 1);
+    box.innerHTML = `<h3>This trip</h3><p><b>${got.length ? `So far: ${count(got)}.` : 'No stamps yet. A place counts after about a mile inside it.'}</b></p><div class="stamps">${got.map(x => stamp(x, 1, x.here ? 'here now' : date(x.t))).join('')}</div>`
+      + (ahead.length ? `<h3>Still to come</h3><p>${count(ahead)}.</p><div class="stamps">${ahead.map(x => stamp(x, 0, 'to come')).join('')}</div>` : '')
+      + `<h3>All trips</h3><p>${v.all.length ? `${count(v.all)}.${before.length ? '' : ' All of them from this trip, so far.'}` : 'Your collection starts with your first drive.'}</p>${before.length ? `<div class="stamps">${v.all.map(x => stamp(x, 1, x.times > 1 ? `${x.times} visits` : date(x.t))).join('')}</div>` : ''}<p class="dim"><small>States, state capitals, cities over 150,000 people, and reservations.</small></p>`;
+  },
   whereami(box) {
     // The sheet redraws often while driving, so look again only when asked or after 2 miles.
     const g = S.gps, w = S.whereNow; if (!g) { box.innerHTML = '<p>Waiting for your location.</p>'; return; }
@@ -943,6 +954,7 @@ const TABS = {
           `${v.history.map(h => h.link || h.year ? `Ceded${h.year ? ` in ${h.year}` : ''}. ${h.link ? `<span data-mute>${a(h.link, 'Read the treaty record')}</span>` : ''}` : '').filter(Boolean).join('<br>')}${v.history.length ? '<br>' : ''}From US government records of land cessions, which leave out many peoples. ${a('https://native-land.ca/', 'Native Land')} maps whose homelands overlap here.`),
       ].join('') + `${c.bad ? '<p class="dim"><small>Can\'t refresh right now, so this is from your last lookup.</small></p>' : ''}<button class="wide" id="whereLand" aria-pressed="${!!S.set.landMap}">${S.set.landMap ? 'Hide' : 'Show'} public land on the map</button>${S.set.landMap ? '<p class="dim"><small>Yellow is BLM, green is national forest, and orange is tribal land. The map can be off by a little, so signs and fences win.</small></p>' : ''}<button class="wide" id="whereAgain">${c.busy ? 'Looking…' : 'Look again'}</button>`;
     }
+    if (v) { const p = document.createElement('button'); p.className = 'wide'; p.textContent = '🛂 Passport'; p.onclick = () => openTab('passport'); box.append(p); }
     const l = box.querySelector('#whereLand'), n = box.querySelector('#whereAgain'); if (l) l.onclick = () => { S.set.landMap = S.set.landMap ? 0 : 1; saveSettings(); showLand(); renderTab(); }; if (n) n.onclick = () => { if (!S.whereNow?.busy) { S.whereNow = { ...S.whereNow, lon: 0, lat: 0, busy: false }; renderTab(); } };
   },
   about(box) {
@@ -2062,6 +2074,7 @@ async function placeLands() {
 function watchLands() {
   const was = landD; landD = S.d; if (S.set.borders !== 2 || was === null || S.d - was > 5 * MI) return;
   for (const x of landList) {
+    if (x.small) continue; // small capitals are for the passport only
     const passed = d => was < d && S.d >= d, once = k => { if (now() - (borderSaid.get(k) ?? 0) < 1200) return false; borderSaid.set(k, now()); return true; }, res = x.kind === 'res', name = res ? `the ${x.name}` : x.name;
     if (x.d > 0 && passed(x.d) && once(`in ${x.name}`)) { say(res ? `You're entering ${name}.` : `Welcome to ${name}!`); splash(res ? '🪶' : '🏙️', res ? 'Entering' : 'Welcome to', x.name, res ? 'Tribal law applies here' : ''); }
     else if (x.end < route().dist - MI && passed(x.end) && once(`out ${x.name}`)) { say(`You're leaving ${name}.`); splash(res ? '🪶' : '👋', 'Now leaving', x.name, ''); }

@@ -14,7 +14,7 @@ export function visits(route, lands) {
   for (const a of lands) {
     const b = boxOf(a); if (b[0] > box[2] || b[2] < box[0] || b[1] > box[3] || b[3] < box[1]) continue; let run = null; const runs = [];
     for (const [d, p] of pts) if (inside(a, p)) { if (run && d - run.end < 3 * MI) { run.end = d; run.n++; } else runs.push(run = { d, end: d, n: 1 }); }
-    for (const r of runs) if (r.n * 300 > 1.5 * MI) out.push({ name: a.n, state: a.s, kind: a.k, d: r.d, end: r.end });
+    for (const r of runs) if (r.n * 300 > 1.5 * MI) out.push({ name: a.n, state: a.s, kind: a.k, ...(a.small && { small: 1 }), d: r.d, end: r.end });
   }
   return out.sort((x, y) => x.d - y.d);
 }

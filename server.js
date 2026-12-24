@@ -10,6 +10,7 @@ import path from 'node:path';
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { lookAt } from './lib/here.js';
+import * as Passport from './lib/passport.js';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
 import { EVENTS, laneNote, parseEvents } from './lib/work.js';
 import { business, cleanPlace } from './lib/places.js';
@@ -847,12 +848,32 @@ async function apiFuel(b) {
   await writeAtomic(FUEL, JSON.stringify(fuel)); return fuel;
 }
 // The drive log, one point a line, so mileage can be laid along the road later. It stays in data/, like the trip.
+// ---- passport: places the car has really been, kept across trips ----
+const PASSPORT = path.join(DATA, 'passport.json'), marks = [...JSON.parse(await readFile(path.join(ROOT, 'lib/states.json'), 'utf8')), ...JSON.parse(await readFile(path.join(ROOT, 'public/lands.json'), 'utf8'))];
+let stampBook = null, stampAhead = null;
+/** The first time, fill it in from everywhere the trip has already been. A file that can't be read is left alone, never replaced. */
+async function passBook() {
+  if (stampBook) return stampBook; const raw = await readFile(PASSPORT, 'utf8').catch(e => { if (e.code === 'ENOENT') return null; throw e; }), b = raw ? JSON.parse(raw) : Passport.emptyBook();
+  const old = (await readFile(TRACK, 'utf8').catch(() => '')).trim().split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }), trail = (JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')).been?.trail ?? []).map(([lon, lat, t]) => ({ lon, lat, t }));
+  if (stampBook) return stampBook; stampBook = b; const from = b.upto; Passport.record(b, [...old, ...trail].filter(p => p?.t > from).sort((x, y) => x.t - y.t), marks); if (b.upto !== from) await writeAtomic(PASSPORT, JSON.stringify(b)); return b;
+}
+async function stampPoints(points) { const b = await passBook(); Passport.record(b, points, marks); await writeAtomic(PASSPORT, JSON.stringify(b)); }
+async function passport() {
+  const b = await passBook(), first = days.list[0], began = first?.left ?? first?.done?.start ?? null, live = await liveTrip(), day = days.list[days.cur];
+  if (began && !b.begun?.includes(first.id)) { Passport.begin(b, first.trip.route.coords[0], began, marks); (b.begun ??= []).push(first.id); await writeAtomic(PASSPORT, JSON.stringify(b)); }
+  const got = first && !began ? [] : Passport.collected(b, began ?? now() - 18 * 3600), key = JSON.stringify([live?.route?.id, days.list.map(d => [d.id, !!d.done]), days.cur, b.at?.t && Math.round(b.at.t / 60), got.length]);
+  if (stampAhead?.key !== key) {
+    const legs = [], r = day && !sameDay(live, day) ? day.trip.route : live?.route; if (r?.coords?.length > 1 && !day?.done) { const at = b.at && project(r, [b.at.lon, b.at.lat]); legs.push({ route: r, from: at && at.off < 5000 ? at.d : 0 }); }
+    for (const d of days.list.slice(days.cur + 1)) legs.push({ route: d.trip.route }); stampAhead = { key, list: Passport.ahead(legs, marks, got) };
+  }
+  return { trip: { name: days.name, got, ahead: stampAhead.list }, all: Passport.collected(b) };
+}
 const TRACK = path.join(DATA, 'track.jsonl'); let trackEnd = JSON.parse((await readFile(TRACK, 'utf8').catch(() => '')).trim().split('\n').at(-1) || '{}').t ?? 0, trackTail = Promise.resolve();
 /** Points already written are skipped, so the phone can safely send a batch again. */
 function apiTrack(b) {
   const run = trackTail.then(async () => {
     const fresh = (Array.isArray(b.points) ? b.points : []).slice(0, 5000).map(cleanPoint).filter(p => p && p.t < now() + 600).sort((x, y) => x.t - y.t).filter(p => p.t > trackEnd);
-    if (fresh.length) { await mkdir(DATA, { recursive: true }); await appendFile(TRACK, fresh.map(p => JSON.stringify(p) + '\n').join('')); trackEnd = fresh.at(-1).t; } return { ok: true, added: fresh.length };
+    if (fresh.length) { await mkdir(DATA, { recursive: true }); await appendFile(TRACK, fresh.map(p => JSON.stringify(p) + '\n').join('')); trackEnd = fresh.at(-1).t; await stampPoints(fresh).catch(e => console.warn('passport', e.message)); } return { ok: true, added: fresh.length };
   }); trackTail = run.catch(() => {}); return run;
 }
 async function apiPhoto(req, q) {
@@ -867,7 +888,7 @@ async function apiPhoto(req, q) {
 const SHARES = path.join(DATA, 'shares.json');
 const book = shares({ file: SHARES, load: JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')), save: async (f, d) => { await writeAtomic(f, d); await chmod(f, 0o600); }, townOf: townNear });
 const SHARE_PORT = +(process.env.SHARE_PORT ?? (PORT ? PORT + 3 : 0));
-export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear, q => apiSearch(q), b => apiRoute(b), (z, x, y) => radarTile('nexrad-n0q-900913', z, x, y), dayPlan, id => days.list.find(d => d.id === id)?.trip.route, q => apiWhere(q)).listen(SHARE_PORT, '127.0.0.1');
+export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear, q => apiSearch(q), b => apiRoute(b), (z, x, y) => radarTile('nexrad-n0q-900913', z, x, y), dayPlan, id => days.list.find(d => d.id === id)?.trip.route, q => apiWhere(q), async () => (await passport()).trip).listen(SHARE_PORT, '127.0.0.1');
 shareHttp.on('error', e => console.warn('Sharing is off:', e.message));
 const shareView = () => ({ ...book.view(), base: process.env.SHARE_URL ?? null });
 async function body(req) {
@@ -918,6 +939,7 @@ async function handle(req, url) {
     case '/api/saved': return savedList();
     case '/api/places': return placeView();
     case '/api/days': return dayView();
+    case '/api/passport': return passport();
     case '/api/fuel': return fuel;
     case '/api/keys': return Object.fromEntries(Object.keys(await readKeys()).map(k => [k, true]));
     case '/api/wind': return apiWind(url.searchParams);

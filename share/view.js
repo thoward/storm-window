@@ -69,6 +69,11 @@ function trip() {
     const k = out.length; head('Coming up'); today(); if (out.length === k + 1) out.pop();
   }
   if (!out.length) head('Details show up once they start driving.');
+  const st = line.stamps; if (st?.got.length || st?.ahead.length) {
+    head(`Passport: ${st.got.length} stamp${st.got.length === 1 ? '' : 's'} so far`); const g = document.createElement('div'); g.className = 'stamps';
+    for (const [l, on] of [[st.got, 1], [st.ahead, 0]]) for (const x of l) { const e = document.createElement('div'), i = document.createElement('i'), b = document.createElement('b'), n = document.createElement('small'); e.className = `stamp ${x.k}${on ? '' : ' ahead'}`; i.textContent = x.icon; b.textContent = x.n.replace(/ Reservation$/, ''); n.textContent = on ? new Date(x.t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' }) : 'to come'; e.append(i, b, n); g.append(e); }
+    out.push(g);
+  }
   const top = $('trip').scrollTop; $('list').replaceChildren(...out); $('trip').scrollTop = top;
 }
 $('key').append('Road colors:', ...[['clear', COLOR[0]], ['minor', COLOR[1]], ['slow down', COLOR[2]], ['hazardous', COLOR[3]], ['severe', COLOR[4]], ['driven', GRAY]].flatMap(([t, c]) => { const i = document.createElement('i'); i.style.background = c; return [i, t]; }), '. Times are in your time zone.');
