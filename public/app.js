@@ -1268,50 +1268,43 @@ async function loadFuel() {
 setInterval(() => { if (fuelQ.length) loadFuel(); }, 60e3);
 /** What the odometer should say now, from the last logged reading plus the miles driven since. */
 const expectOdo = () => { const e = S.fuel?.list.filter(x => x.odo && x.gps).sort((a, b) => b.t - a.t)[0], m = e && used.odoM - e.gps.m; return e && m >= 0 ? Math.round(e.odo + m / MI) : null; };
-// The phone reads photos too, with the same reader any host can use. It loads only when the laptop couldn't get every number, since a phone short on memory closes the page, and lets go of its memory after a while.
-let reader = null, readerIdle = null, readerId = 0; const reads = new Map();
-function onPhone(im, kind) {
-  clearTimeout(readerIdle); readerIdle = setTimeout(() => { reader?.terminate(); reader = null; for (const f of reads.values()) f({ error: 'closed' }); reads.clear(); }, 180e3);
-  if (!reader) { reader = new Worker('/reader.js', { type: 'module' }); reader.onmessage = ({ data }) => { reads.get(data.id)?.(data); reads.delete(data.id); }; reader.onerror = e => { console.warn('reader:', e.message); reader?.terminate(); reader = null; for (const f of reads.values()) f({ error: 'stopped' }); reads.clear(); }; }
-  const id = ++readerId; return new Promise(r => { reads.set(id, r); reader.postMessage({ id, im, kind }, im ? [im.data.buffer] : []); });
-}
-const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r({ error: 'slow' }), ms))]);
 // What's been filled in so far, kept in case the phone closes the page while a camera or photo picker is open.
 function keepDraft(away = false) { try { S.fill ? localStorage.setItem('fuelDraft', JSON.stringify({ t: now(), away, f: S.fill })) : localStorage.removeItem('fuelDraft'); } catch {} }
 function savedFill(away = false) { try { const x = JSON.parse(localStorage.getItem('fuelDraft')); return x && now() - x.t < (away ? 600 : 7200) && (!away || x.away) ? { photos: [], ...x.f } : null; } catch { return null; } }
-/** Takes the picture inside the app. The phone's own camera app can use so much memory that this page gets closed. */
-async function shoot(f, kind) {
-  keepDraft(); const e = document.createElement('div'); e.className = 'shoot'; let cam = null, done = false;
-  const old = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.setAttribute('capture', 'environment'); i.onchange = () => i.files[0] && snap(f, kind, i.files[0]); keepDraft(true); i.click(); }, close = () => { done = true; cam?.getTracks().forEach(t => t.stop()); e.remove(); removeEventListener('pagehide', close); };
-  e.innerHTML = `<div class="view"><video playsinline muted autoplay></video><img alt="Your photo" hidden></div><p>${kind === 'odo' ? 'Get the whole odometer number in the frame' : 'Get the dollars and gallons in the frame'}</p>
-    <div class="zoom" role="group" aria-label="Zoom">${[1, 2, 3, 5].map(z => `<button type="button" data-z="${z}">${z}×</button>`).join('')}<button type="button" data-a="light" aria-pressed="false" hidden>🔦</button></div>
-    <div class="take"><button type="button" data-a="x">Cancel</button><button type="button" data-a="go" aria-label="Take the photo" disabled></button><button type="button" data-a="old">Camera app</button></div><div class="keep" hidden><button type="button" data-a="again">Retake</button><button type="button" data-a="use">Use photo</button></div>`;
-  document.body.append(e); addEventListener('pagehide', close);
-  const q = a => e.querySelector(`[data-a=${a}]`), v = e.querySelector('video'), still = e.querySelector('img'), go = q('go'), review = on => { still.hidden = !on; v.hidden = on; e.querySelector('.take').hidden = e.querySelector('.zoom').hidden = on; e.querySelector('.keep').hidden = !on; };
-  // The camera's own zoom where the phone offers it, and a crop of the picture for the rest. What's on screen is what gets saved.
-  let track = null, caps = {}, zoom = 1, crop = 1, busy = false, want = null, shot = null, url = null;
-  async function setZoom(z) {
-    zoom = clamp(z, 1, 8); e.querySelectorAll('[data-z]').forEach(b => b.setAttribute('aria-pressed', Math.abs(+b.dataset.z - zoom) < 0.15)); want = zoom; if (busy) return; busy = true;
-    while (want !== null) { const x = want; want = null; let hw = 1; if (caps.zoom) { hw = clamp(x, caps.zoom.min, caps.zoom.max); try { await track.applyConstraints({ advanced: [{ zoom: hw }] }); } catch { hw = track.getSettings?.().zoom ?? 1; } } crop = Math.max(1, x / hw); v.style.transform = `scale(${crop})`; }
-    busy = false; try { localStorage.setItem(`zoom-${kind}`, zoom); } catch {}
-  }
-  e.querySelectorAll('[data-z]').forEach(b => b.onclick = () => setZoom(+b.dataset.z));
-  let pinch = null; const gap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY), view = e.querySelector('.view');
-  view.addEventListener('touchstart', t => { if (t.touches.length === 2) pinch = { gap: gap(t.touches), zoom }; }, { passive: true }); view.addEventListener('touchmove', t => { if (pinch && t.touches.length === 2) { t.preventDefault(); setZoom(pinch.zoom * gap(t.touches) / pinch.gap); } }, { passive: false }); view.addEventListener('touchend', () => { pinch = null; });
-  q('x').onclick = close; q('old').onclick = () => { close(); old(); }; v.onloadeddata = () => { go.disabled = false; };
-  q('light').onclick = async () => { const on = q('light').getAttribute('aria-pressed') !== 'true'; try { await track.applyConstraints({ advanced: [{ torch: on }] }); q('light').setAttribute('aria-pressed', on); } catch {} };
-  go.onclick = async () => {
-    go.disabled = true; const w = v.videoWidth / crop, h = v.videoHeight / crop, c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, c.width, c.height);
-    shot = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); go.disabled = false; if (!shot || done) return; if (url) URL.revokeObjectURL(url); still.src = url = URL.createObjectURL(shot); review(true);
-  };
-  q('again').onclick = () => { shot = null; review(false); v.play().catch(() => {}); };
-  q('use').onclick = () => { close(); if (url) URL.revokeObjectURL(url); snap(f, kind, new File([shot], `${kind}.jpg`, { type: 'image/jpeg' })); };
-  try {
-    cam = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }); if (done) return cam.getTracks().forEach(t => t.stop());
-    v.srcObject = cam; v.play().catch(() => {}); track = cam.getVideoTracks()[0]; caps = track.getCapabilities?.() ?? {}; q('light').hidden = !caps.torch; if (caps.focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-    setZoom(+localStorage.getItem(`zoom-${kind}`) || 1);
-  } catch (x) { if (done) return; e.querySelector('p').textContent = x.name === 'NotAllowedError' ? 'The camera is blocked for this page. Allow it in the browser\'s site settings, or use the camera app.' : 'Can\'t open the camera here. Use the camera app instead.'; }
+/** Opens the camera page. The map is taken down first, because the two together can use up a phone's memory. Everything comes back after. */
+function shoot(f, kind) {
+  f.id ??= newFill().id; keepDraft(); const q = new URLSearchParams({ kind, fill: f.id, back: location.search, had: [f.pump && 'pump', f.odoPic && 'odo'].filter(Boolean).join() }), ex = f.t && now() - f.t > 1800 ? null : expectOdo(); if (ex) q.set('ex', ex);
+  localStorage.setItem('fuelBack', now()); try { map.remove(); } catch {} location.replace(`/camera.html?${q}`);
 }
+/** Puts what the laptop read into the form. */
+function useRead(f, kind, j) {
+  f.photos.push(j.id); f[kind === 'odo' ? 'odoPic' : 'pump'] = true; for (const x of kind === 'odo' ? ['odo'] : ['gal', 'price', 'total']) if (j[x]) f[x] = j[x];
+  f.note = j.failed ? 'Photo kept, but it couldn\'t be read. Type the numbers in.' : kind === 'odo' ? !j.odo ? 'Couldn\'t find the odometer in that photo. Type it in, or try closer.' : j.far ? 'That odometer reading is far from what I expected. Please check it.' : j.mended ? 'One digit was unclear, so I went by the miles you\'ve driven. Please check it.' : j.sure ? `Read ${j.odo.toLocaleString()}, which fits the miles you've driven.` : 'Check the odometer against the photo.'
+    : j.sure ? 'Read all three, and the math adds up.' : j.worked ? `Worked out the ${{ gal: 'gallons', price: 'price', total: 'total' }[j.worked]} from the other two. Please check.` : 'Couldn\'t read it all. Fill in what\'s missing, or try closer.';
+}
+const shots = () => { try { return JSON.parse(localStorage.getItem('fuelShots')) ?? []; } catch { return []; } };
+let shotsBusy = false;
+/** Photos from the camera page: use the ones already read, and send any that are still waiting on this phone. */
+async function takeShots() {
+  if (shotsBusy || !shots().length) return; shotsBusy = true;
+  try {
+    for (const x of shots()) {
+      if (!x.j) {
+        const c = await caches.open('state'), b = await c.match(x.key).then(r => r?.blob()); if (!b) { localStorage.setItem('fuelShots', JSON.stringify(shots().filter(y => y.key !== x.key))); continue; }
+        try { const r = await fetch(`/api/photo?kind=${x.kind}${x.ex ? `&expect=${x.ex}` : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: b, signal: AbortSignal.timeout(45e3) }), j = await r.json(); if (!r.ok) throw new Error(j.error); x.j = j; }
+        catch { if (S.fill?.id === x.fill) S.fill.note = 'A photo is waiting on this phone. It will be sent when the laptop can be reached. If that takes a while, check that Tailscale is on.'; break; }
+      }
+      if (S.fill?.id === x.fill) { useRead(S.fill, x.kind, x.j); keepDraft(); }
+      else { // that fill-up is already in the log: add the photo, and only fill in what's blank
+        if (!S.fuel) await loadFuel(); const e = S.fuel?.list.find(e => e.id === x.fill); if (!S.fuel) break;
+        if (e) { const keep = { ...e }; useRead(keep, x.kind, x.j); for (const k of ['odo', 'gal', 'price', 'total']) if (e[k]) keep[k] = e[k]; S.fuel = await api('/api/fuel', { do: 'save', entry: keep }, 15e3); }
+      }
+      localStorage.setItem('fuelShots', JSON.stringify(shots().filter(y => y.key !== x.key))); caches.open('state').then(c => c.delete(x.key));
+    }
+  } catch (e) { console.warn('photos', e.message); } finally { shotsBusy = false; }
+  if (S.tab === 'fuel' && !document.activeElement?.matches('#sheet input, #sheet select')) renderTab();
+}
+setInterval(takeShots, 30e3); addEventListener('online', takeShots);
 /** A phone photo can be 50 megapixels, 200 MB once opened. Ask for a small copy from the start. */
 async function shrunk(file) { try { const b = await createImageBitmap(file, { resizeWidth: 1500, resizeQuality: 'high' }); if (b.height <= 3000) return b; b.close(); } catch {} return createImageBitmap(file); }
 async function snap(f, kind, file) {
@@ -1320,17 +1313,10 @@ async function snap(f, kind, file) {
   const redraw = () => { if (S.tab !== 'fuel' || S.fill !== f) return; const on = document.activeElement; if (!on?.matches('#sheet input, #sheet select')) return renderTab(); say2(f.note); document.querySelectorAll('#sheet [data-f]').forEach(i => { if (i !== on) i.value = f[i.dataset.f] ?? ''; }); };
   if (old) f.t = file.lastModified / 1000;
   try {
-    const bmp = await shrunk(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, c.width, c.height); const px = g.getImageData(0, 0, c.width, c.height); bmp.close();
-    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)), ex = old ? null : expectOdo(), r = await fetch(`/api/photo?kind=${kind}${ex ? `&expect=${ex}` : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout(150e3) }), j = await r.json(); if (!r.ok) throw new Error(j.error);
-    // Both readers' findings are weighed together; either one is enough.
-    f.photos.push(j.id); f[kind === 'odo' ? 'odoPic' : 'pump'] = true;
-    const mineOnly = kind === 'odo' ? ['odo'] : ['gal', 'price', 'total'], was = () => JSON.stringify(mineOnly.map(x => f[x])); if (!j.failed) { for (const x of mineOnly) if (j[x]) f[x] = j[x]; f.note = 'Double-checking…'; redraw(); }
-    const before = was(), none = j.failed || (kind === 'odo' ? !j.odo : mineOnly.filter(x => j[x]).length < 3); if (none) keepDraft(true); // the photo is safe on the laptop by now, whatever happens next
-    const m = !none ? { items: [], ms: 0 } : await within(onPhone({ data: px.data, w: c.width, h: c.height }, kind), 60e3); console.log('[reader]', kind, m.error ?? `${m.items.length} found in ${m.ms} ms`); if (was() !== before) { f.note = 'Kept the numbers you typed.'; return redraw(); }
-    if (m.items?.length) { const all = [...(j.items ?? []), ...m.items]; delete j.failed; Object.assign(j, { far: false, mended: false, worked: null }, kind === 'odo' ? F.parseOdo(all, ex) : F.parsePump(all)); }
-    if (j.failed) f.note = 'Photo kept, but it couldn\'t be read. Type the numbers in.';
-    else if (kind === 'odo') { if (j.odo) f.odo = j.odo; f.note = !j.odo ? 'Couldn\'t find the odometer in that photo. Type it in, or try closer.' : j.far ? `That's far from the ${ex.toLocaleString()} I expected. Please check it.` : j.mended ? 'One digit was unclear, so I went by the miles you\'ve driven. Please check it.' : j.sure ? `Read ${j.odo.toLocaleString()}, which fits the miles you've driven.` : 'Check that the odometer is right.'; }
-    else { for (const x of ['gal', 'price', 'total']) if (j[x]) f[x] = j[x]; f.note = j.sure ? 'Read all three, and the math adds up.' : j.worked ? `Worked out the ${{ gal: 'gallons', price: 'price', total: 'total' }[j.worked]} from the other two. Please check.` : 'Couldn\'t read it all. Fill in what\'s missing, or try closer.'; }
+    const bmp = await shrunk(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)); c.width = c.height = 0;
+    const ex = old ? null : expectOdo(), r = await fetch(`/api/photo?kind=${kind}${ex ? `&expect=${ex}` : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout(60e3) }), j = await r.json(); if (!r.ok) throw new Error(j.error);
+    useRead(f, kind, j);
   } catch (e) { f.note = `Couldn't read that photo: ${e.message}. You can type the numbers in.`; }
   keepDraft(); redraw();
 }
@@ -2431,4 +2417,5 @@ if (route()) {
   if (S.trip.nav && !qs.has('sim')) startNav(); else compute();
   camera(true); refresh(); loadStops(); placeSights(); setTimeout(loadSights, 3000); loadWork(); loadReport();
 } else { S.trip = null; openTab('plan'); }
-if (savedFill(true)) { S.fill = savedFill(true); keepDraft(); openTab('fuel'); notice('Your phone closed the page during the photo. What you\'d filled in is still here.', 10); }
+if (now() - +localStorage.getItem('fuelBack') < 1800) { localStorage.removeItem('fuelBack'); S.fill = savedFill() ?? newFill(); openTab('fuel'); takeShots(); }
+else if (savedFill(true)) { S.fill = savedFill(true); keepDraft(); openTab('fuel'); notice('Your phone closed the page during the photo. What you\'d filled in is still here.', 10); }

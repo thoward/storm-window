@@ -882,7 +882,10 @@ async function apiPhoto(req, q) {
   let n = 0; const parts = []; for await (const c of req) { if ((n += c.length) > 8e6) throw new HttpError(413, 'Too large'); parts.push(c); }
   const buf = Buffer.concat(parts); if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'Not a photo');
   const kind = q.get('kind') === 'odo' ? 'odo' : 'pump', id = `${Date.now().toString(36)}-${kind}`, f = path.join(PHOTOS, `${id}.jpg`); await writeAtomic(f, buf);
-  try { await getOcr(); const items = JSON.parse((await run(OCR, [f, kind], { timeout: 30e3 })).stdout); return { id, items, ...(kind === 'odo' ? parseOdo(items, +q.get('expect') || null) : parsePump(items)) }; }
+  // Two readers, each good at what the other misses. Either one is enough.
+  const found = await Promise.allSettled([getOcr().then(() => run(OCR, [f, kind], { timeout: 30e3 })), run(process.execPath, [path.join(ROOT, 'tools/read-photo.mjs'), path.join(DATA, 'reader'), f, kind], { timeout: 30e3, maxBuffer: 8e6 })]);
+  for (const x of found) if (x.status === 'rejected') console.warn('photo:', x.reason.message.slice(0, 160));
+  try { if (!found.some(x => x.status === 'fulfilled')) throw new Error('no reader worked'); const items = found.flatMap(x => x.status === 'fulfilled' ? JSON.parse(x.value.stdout) : []); return { id, items, ...(kind === 'odo' ? parseOdo(items, +q.get('expect') || null) : parsePump(items)) }; }
   catch (e) { console.warn('photo:', e.message.slice(0, 120)); return { id, failed: true }; }
 }
 // ---- links for friends: a separate little server, so the private app is never reachable through them ----
@@ -956,7 +959,6 @@ async function handle(req, url) {
   if ((m = p.match(/^\/tiles\/sprite\/(ofm(?:@2x)?)\.(json|png)$/))) return cached(`sprite/${m[1]}.${m[2]}`, `${OFM}/sprites/ofm_f384/${m[1]}.${m[2]}`, TYPES['.' + m[2]]);
   if ((m = p.match(/^\/tiles\/font\/([\w ,-]+)\/(\d+-\d+)$/))) return cached(`font/${m[1]}/${m[2]}.pbf`, `${OFM}/fonts/${encodeURIComponent(m[1])}/${m[2]}.pbf`, 'application/x-protobuf');
   if ((m = p.match(/^\/photo\/([a-z0-9]{4,20}-(?:pump|odo))\.jpg$/))) return { type: 'image/jpeg', body: await readFile(path.join(PHOTOS, `${m[1]}.jpg`)).catch(() => { throw new HttpError(404, 'Not found'); }), age: 604800 };
-  if ((m = p.match(/^\/reader\/([\w-]+(?:\.[\w-]+)*\.(onnx|wasm|mjs|json))$/))) return { type: TYPES[`.${m[2]}`] ?? 'application/octet-stream', body: await readFile(path.join(DATA, 'reader', m[1])).catch(() => { throw new HttpError(404, 'Not found'); }), age: 2592000 };
   if ((m = p.match(/^\/style\/(positron|dark)$/))) {
     const proto = req.headers['x-forwarded-proto'] ?? 'http', host = req.headers['x-forwarded-host'] ?? req.headers.host;
     return mapStyle(m[1], `${proto}://${host}`);

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#000000"><title>Fuel photo</title>
+<style>
+* { box-sizing: border-box; } html, body { margin: 0; height: 100%; } body { background: #000; color: #fff; font: 17px/1.35 system-ui, sans-serif; display: flex; flex-direction: column; height: 100dvh; overscroll-behavior: none; }
+[hidden] { display: none !important; } #view { flex: 1; min-height: 0; overflow: hidden; touch-action: none; } video, #still { width: 100%; height: 100%; object-fit: contain; display: block; }
+p { margin: 0; padding: 10px 16px; text-align: center; background: #000; z-index: 1; } button, label { font: inherit; font-weight: 600; min-height: 54px; border: 0; border-radius: 14px; background: #333; color: #fff; display: grid; place-items: center; }
+.row { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 6px 14px; background: #000; z-index: 1; } .row > * { flex: 1; } #zoom button { max-width: 74px; } #zoom [aria-pressed=true] { background: #ffd23f; color: #000; }
+.last { padding-bottom: calc(18px + env(safe-area-inset-bottom)); } #go { flex: none; width: 76px; height: 76px; border-radius: 50%; background: #fff; border: 5px solid #999; } #go:disabled { opacity: .35; } .main { background: #0f7a5c; } :focus-visible { outline: 3px solid #ffd23f; }
+</style></head><body>
+<div id="view"><video playsinline muted autoplay></video><img id="still" alt="Your photo" hidden></div>
+<p id="note" role="status"></p>
+<div class="row" id="zoom" role="group" aria-label="Zoom"></div>
+<div class="row last" id="take"><button type="button" id="x">Cancel</button><button type="button" id="go" aria-label="Take the photo" disabled></button><button type="button" id="light" aria-pressed="false">Light</button></div>
+<div class="row last" id="keep" hidden><button type="button" id="again">Retake</button><button type="button" id="use" class="main">Use photo</button></div>
+<div class="row last" id="next" hidden><button type="button" id="other"></button><button type="button" id="done" class="main">Done</button></div>
+<script type="module" src="/camera.js"></script></body></html>
