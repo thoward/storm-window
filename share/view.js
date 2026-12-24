@@ -157,7 +157,7 @@ function showNow() {
   const x = tales.playing?.x ?? tales.list.find(x => x.id === tales.now) ?? tales.last, box = $('now'); tales.last = x; box.hidden = !x || tales.shut === x.id; if (box.hidden) return;
   const on = tales.playing?.x === x, top = el('div', '', 'top'), t = el('div'), row = el('div', '', 'chips'); t.append(el('small', `🎧 ${x.id === tales.now ? 'Playing in the car' : on ? 'Playing here' : 'Story'} · ${x.place}`), el('b', x.title)); const c = btn('✕', () => { tales.shut = x.id; stop(); }); c.setAttribute('aria-label', 'Close'); top.append(t, c);
   if (hears) row.append(on ? btn('⏹ Stop', stop) : btn('▶ Listen', () => play(x)));
-  for (const r of ['❤️ Loved this one', '🤯 I never knew that']) row.append(btn(r, async e => { const b = e.currentTarget; b.disabled = true; if (await send(`${r.slice(r.indexOf(' ') + 1)}: “${x.title}”`)) b.textContent = 'Sent ✓'; else b.disabled = false; }));
+  for (const [r, words] of [['❤️ Loved it', 'Loved this one'], ['🤯 Wow', 'I never knew that']]) row.append(btn(r, async e => { const b = e.currentTarget; b.disabled = true; if (await send(`${words}: “${x.title}”`)) b.textContent = 'Sent ✓'; else b.disabled = false; }));
   box.replaceChildren(top, row);
 }
 function showTales() {
