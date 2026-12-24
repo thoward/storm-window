@@ -4,6 +4,7 @@ import * as F from '/lib/fuel.js';
 import * as Y from '/lib/days.js';
 import * as L from '/lib/places.js';
 import * as B from '/borders.js';
+import { visits as landVisits } from '/lands.js';
 import * as W from '/wildlife.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
@@ -16,7 +17,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, limitCalls: 1, game: 1, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -263,7 +264,7 @@ map.on('style.load', () => {
   const round = { 'line-cap': 'round', 'line-join': 'round' };
   map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: round, paint: { 'line-color': dark() ? '#07101a' : '#131c26', 'line-width': casing } }, labelLayer);
   map.addLayer({ id: 'route-line', type: 'line', source: 'route', layout: round, paint: { 'line-color': ['get', 'color'], 'line-width': wide } }, labelLayer);
-  ready = true; drawRoute(); showRadar();
+  ready = true; drawRoute(); showRadar(); showLand();
 });
 const colors = () => [0, 1, 2, 3, 4].map(i => getComputedStyle(document.documentElement).getPropertyValue(`--s${i}`).trim());
 let COLORS = colors();
@@ -355,6 +356,12 @@ function ensureFrame(f) {
     if (frames.size > 14) for (const k of frames.keys()) if (k !== id && k !== shown) { dropFrame(k); break; }
   }
   return id;
+}
+/** Public land under the roads, only while it's turned on. */
+function showLand() {
+  if (!ready) return; const on = !!map.getLayer('land');
+  if (S.set.landMap && !on) { if (!map.getSource('land')) map.addSource('land', { type: 'raster', tileSize: 256, minzoom: 4, maxzoom: 13, tiles: [`${location.origin}/tiles/land/{z}/{x}/{y}`], attribution: 'BLM' }); map.addLayer({ id: 'land', type: 'raster', source: 'land', minzoom: 4, paint: { 'raster-opacity': dark() ? 0.35 : 0.45, 'raster-fade-duration': 0 } }, roadLayer ?? 'route-case'); }
+  else if (!S.set.landMap && on) { map.removeLayer('land'); map.removeSource('land'); }
 }
 function showRadar() {
   if (!ready) return;
@@ -617,6 +624,7 @@ function renderMenu() {
   $('menu').innerHTML = (S.nav ? `<div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}${S.set.sights ? b('sights', '🔭', 'Sights') : ''}${b('spot', '⭐', 'Save spot')}</div>` : '')
     + `<div class="tiles mid">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', 'Radar', S.set.radar)}${b('voice', S.set.voice ? '🔊' : '🔇', 'Voice', S.set.voice)}${S.nav ? '' : b('days', '📅', 'Days')}${S.nav ? '' : b('spot', '⭐', 'Save spot')}${b('fuel', '⛽', 'Fuel')}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
     + (S.nav ? `<div class="tiles small">${b('ahead', '', 'Ahead')}${b('stops', '', 'Stops')}${b('days', '', 'Days')}${b('routes', '', 'Routes')}${b('settings', '', 'Setup')}${b('end', '', 'End')}</div>` : '')
+    + (S.set.whereAmI ? `<button type="button" class="fresh" data-m="whereami">📍 Where am I?<u>County, land and history</u></button>` : '')
     + `<button type="button" class="fresh" data-m="about">Forecast ${ago(S.wxAt)} · warnings ${ago(S.alertsAt)}<u>About the data</u></button>`;
   $('menu').querySelectorAll('[data-m]').forEach(x => x.onclick = () => {
     const m = x.dataset.m;
@@ -655,7 +663,7 @@ function render() {
 }
 
 // ---- sheets ----
-const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', fuel: 'Fuel log', days: 'Days' };
+const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', fuel: 'Fuel log', days: 'Days' };
 function openTab(t) { if (S.tab !== t) { showMenu(false); S.shareView = 'chat'; } S.open = null; S.tab = S.tab === t ? null : t; $('sheet').hidden = !S.tab; if (S.tab) { document.activeElement?.blur(); renderTab(); $('sheet').scrollTop = 0; } renderButtons(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || b.dataset.tab === 'settings' ? b.dataset.tab : 'plan'));
 $('sheetClose').onclick = () => openTab(S.tab);
@@ -885,6 +893,25 @@ const TABS = {
     if (chat || !v.list.length) { msgSeen = Math.max(msgSeen, v.msgs.at(-1)?.id ?? 0); localStorage.setItem('msgSeen', msgSeen); $('bMenu').classList.toggle('dot', unread() > 0); }
     const m = q('.msgs'); if (m) m.scrollTop = 1e9;
   },
+  whereami(box) {
+    // The sheet redraws often while driving, so look again only when asked or after 2 miles.
+    const g = S.gps, w = S.whereNow; if (!g) { box.innerHTML = '<p>Waiting for your location.</p>'; return; }
+    const stale = !w || (!w.busy && P.haversine([w.lon, w.lat], [g.lon, g.lat]) > 2 * MI);
+    if (stale) { const q = S.whereNow = { lon: g.lon, lat: g.lat, busy: true, v: w?.v }; api('/api/where', { lon: g.lon, lat: g.lat }, 30e3).then(v => { q.v = v; q.bad = false; }, () => { q.bad = true; }).finally(() => { q.busy = false; if (S.tab === 'whereami') renderTab(); }); }
+    const c = S.whereNow, v = c.v, row = (n, t, d = '') => `<div class="src"><b>${n}</b><em>${t}</em>${d ? `<small>${d}</small>` : ''}</div>`, a = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`, miss = k => v.failed.includes(k);
+    if (!v) { box.innerHTML = c.bad ? '<p>Can\'t look this up right now.</p><button class="wide" id="whereAgain">Try again</button>' : '<p>Looking…</p>'; }
+    else {
+      const camp = { BLM: `Most BLM land allows free car camping, usually up to 14 days, unless it's posted closed. ${a('https://www.blm.gov/programs/recreation/camping', 'BLM camping rules')}`, USFS: 'Many national forests allow free car camping on certain roads. Check the forest\'s own rules.', BIA: 'Ask the tribe before camping or leaving the main road.', PVT: 'You need the owner\'s permission to camp.' }; camp.FS = camp.USFS; camp.UND = camp.PVT;
+      box.innerHTML = [
+        row('Place', v.city ? `${esc(v.city)}, ${esc(v.state ?? '')}` : `${v.state ? `${esc(v.state)}, ` : ''}outside city limits`, [v.county && esc(v.county), !v.city && v.town && `near ${esc(v.town)}`, v.state && 'United States'].filter(Boolean).join(' · ')),
+        row('Reservation', v.reservation ? esc(v.reservation) : miss('reservation') ? 'Couldn\'t check' : 'Not on one', v.reservation ? 'Tribal law applies here. Rules on camping, fishing, alcohol, cannabis and photos can differ from the state\'s, so check with the tribe.' : ''),
+        row('Who manages this land', v.land ? esc(v.land.name) : miss('land') ? 'Couldn\'t check' : 'Unknown', v.land ? camp[v.land.code] ?? 'Check the rules before camping.' : ''),
+        row('Tribes who ceded this land', v.history.length ? v.history.map(h => `${h.tribes.map(t => a(`https://en.wikipedia.org/w/index.php?${new URLSearchParams({ search: t.replace(/,.*$/, '') })}`, esc(t))).join('; ')}`).join('<br>') : miss('history') ? 'Couldn\'t check' : 'No treaty record for this spot',
+          `${v.history.map(h => h.link || h.year ? `Ceded${h.year ? ` in ${h.year}` : ''}. ${h.link ? a(h.link, 'Read the treaty record') : ''}` : '').filter(Boolean).join('<br>')}${v.history.length ? '<br>' : ''}From US government records of land cessions, which leave out many peoples. ${a('https://native-land.ca/', 'Native Land')} maps whose homelands overlap here.`),
+      ].join('') + `${c.bad ? '<p class="dim"><small>Can\'t refresh right now, so this is from your last lookup.</small></p>' : ''}<button class="wide" id="whereLand" aria-pressed="${!!S.set.landMap}">${S.set.landMap ? 'Hide' : 'Show'} public land on the map</button>${S.set.landMap ? '<p class="dim"><small>Yellow is BLM, green is national forest, and orange is tribal land. The map can be off by a little, so signs and fences win.</small></p>' : ''}<button class="wide" id="whereAgain">${c.busy ? 'Looking…' : 'Look again'}</button>`;
+    }
+    const l = box.querySelector('#whereLand'), n = box.querySelector('#whereAgain'); if (l) l.onclick = () => { S.set.landMap = S.set.landMap ? 0 : 1; saveSettings(); showLand(); renderTab(); }; if (n) n.onclick = () => { if (!S.whereNow?.busy) { S.whereNow = { ...S.whereNow, lon: 0, lat: 0, busy: false }; renderTab(); } };
+  },
   about(box) {
     const ago = t => !t ? 'Not loaded yet' : now() - t < 90 ? 'Updated just now' : `Updated ${span(now() - t)} ago`, link = (u, t) => `<a href="https://${u}" target="_blank" rel="noopener">${t}</a>`;
     const st = S.gps && P.nearestWind(air.list, S.gps, now()), eng = route()?.engine, w = S.workInfo, radar = frames.get(shown);
@@ -900,6 +927,7 @@ const TABS = {
       ['Stops and opening hours', '', 'Rest areas: US Department of Transportation. Truck stops, gas, food and hours: OpenStreetMap, saved for up to two weeks. Holiday hours aren\'t known.'],
       ...Object.keys(DOT).map(st => [`${DOT[st]} road report`, S.reportInfo.at[st] ? ago(S.reportInfo.at[st]) : S.reportInfo.needKey.includes(st) ? 'Needs a free key (see Setup)' : S.reportInfo.states.includes(st) ? 'Not loaded yet' : 'Not on this route', `${link(new URL(DOT_LINK[st]).host, `${DOT[st]} DOT`)}. ${st === 'WY' ? 'I-80 only. ' : ''}Checked about every 7 minutes. Each section shows its own report time.`]),
       ['Interesting places', S.sightState || (S.sights.length ? `${S.sights.length} along this route` : ''), `OpenStreetMap, ${link('www.wikidata.org', 'Wikidata')} and Wikipedia (text under CC BY-SA). Atlas Obscura places are recognized through Wikidata, which links to them.`],
+      ['Cities, reservations and land', '', `Boundaries: ${link('www.census.gov', 'US Census Bureau')}. Public land: ${link('www.blm.gov', 'Bureau of Land Management')}. Land cessions: ${link('www.fs.usda.gov', 'US Forest Service')}, from Charles Royce's maps of 1784 to 1894.`],
       ['Elevation', '', `${link('registry.opendata.aws/terrain-tiles', 'Terrain Tiles')} on AWS, built from USGS and other public surveys.`],
       ['Place search', '', `${link('photon.komoot.io', 'Photon')}, ${link('nominatim.org', 'Nominatim')} and ${link('www.geonames.org', 'GeoNames')}.`],
     ];
@@ -910,7 +938,9 @@ const TABS = {
       <label class="f">Miles on a full tank<select data-s="tank">${[150, 180, 200, 215, 230, 260, 300, 350, 400].map(v => `<option ${v === S.set.tank ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="f">Speed limit changes<select data-s="limitCalls">${[[1, 'Announce big changes'], [2, 'Only when it drops'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.limitCalls ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Animal alerts<select data-s="game">${[[1, 'At the worst places and times'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label class="f">State lines<select data-s="borders">${[[1, 'Announce and celebrate'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.borders ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">State lines and welcomes<select data-s="borders">${[[1, 'Announce and celebrate'], [2, 'Also big cities and reservations'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.borders ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">“Where am I?” in the menu<select data-s="whereAmI">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.whereAmI ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Public land on the map<select data-s="landMap">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.landMap ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Speeding chime<select data-s="chime">${[[0, 'Off'], [5, '5 mph over'], [10, '10 mph over'], [15, '15 mph over']].map(([v, l]) => `<option value="${v}" ${v === S.set.chime ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Quiet lead-in for Bluetooth<select data-s="lead">${[[0, 'Off'], [500, '0.5 seconds'], [800, '0.8 seconds'], [1200, '1.2 seconds'], [1800, '1.8 seconds'], [2500, '2.5 seconds']].map(([v, l]) => `<option value="${v}" ${v === +S.set.lead ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="dim"><small>If your car cuts off the first word, make this longer.</small></p><button class="wide" id="tryVoice">Test the voice</button>
@@ -936,7 +966,7 @@ const TABS = {
     });
     box.querySelector('#about').onclick = () => openTab('about');
     $('tryVoice').onclick = () => { if (!S.set.voice) return notice('Voice is off. Turn it on in the menu.'); say('Alpha, bravo, charlie. If you heard alpha, the lead-in is long enough.'); };
-    box.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const k = i.dataset.s; S.set[k] = i.type === 'checkbox' ? i.checked : k === 'theme' ? i.value : +i.value; saveSettings(); applyTheme(); if (k === 'sights' && S.set.sights) loadSights(); compute(); });
+    box.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const k = i.dataset.s; S.set[k] = i.type === 'checkbox' ? i.checked : k === 'theme' ? i.value : +i.value; saveSettings(); applyTheme(); if (k === 'sights' && S.set.sights) loadSights(); if (k === 'borders') placeLands(); if (k === 'landMap') showLand(); compute(); });
     const poll = async () => {
       const o = await api('/api/offline').catch(() => null), p = $('saveState'); if (!p || !o || o.state === 'idle') return;
       p.textContent = o.state === 'done' ? `Saved ${o.done - o.failed} of ${o.total} map tiles${o.failed ? '. Tap again to retry the rest.' : '.'}` : `Saving: ${Math.round(o.done / o.total * 100)}%, ${(o.bytes / 1e6).toFixed(0)} MB`;
@@ -1363,7 +1393,7 @@ async function loadSights() {
   placeSights(); if (S.tab === 'stops' && S.kind === 'sight' && !S.open) renderTab();
 }
 function placeSights() {
-  const r = route(); if (!r) return; placeFavs(); placeBorders(); placeWild();
+  const r = route(); if (!r) return; placeFavs(); placeBorders(); placeLands(); placeWild();
   S.sights = rawSights.map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
     // The better it is, the farther off the road it may be.
     .filter(p => p.off < (p.score >= 5 ? 20e3 : p.score >= 3 ? 9e3 : 4e3) && p.d > 1000 && p.d < r.dist - 1000 && !(p.off > 4000 && p.d < 3000)).sort((a, b) => a.d - b.d);
@@ -1984,8 +2014,25 @@ function watchBorders() {
   }
 }
 function welcome(code) {
-  const [name, nick, icon] = B.STATES[code]; say(`Welcome to ${name}!`); document.querySelector('.welcome')?.remove();
-  const e = document.createElement('div'); e.className = 'welcome'; e.setAttribute('aria-hidden', 'true'); e.innerHTML = `<i>${icon}</i><small>Welcome to</small><b>${esc(name)}</b><span>${esc(nick)}</span>`; document.body.append(e); setTimeout(() => e.remove(), 7000); floatUp(icon); setTimeout(() => floatUp(icon), 900);
+  const [name, nick, icon] = B.STATES[code]; say(`Welcome to ${name}!`); splash(icon, 'Welcome to', name, nick); floatUp(icon); setTimeout(() => floatUp(icon), 900);
+}
+function splash(icon, top, name, under) {
+  document.querySelector('.welcome')?.remove(); const e = document.createElement('div'); e.className = 'welcome'; e.setAttribute('aria-hidden', 'true'); e.innerHTML = `<i>${icon}</i><small>${top}</small><b>${esc(name)}</b><span>${esc(under)}</span>`; document.body.append(e); setTimeout(() => e.remove(), 7000);
+}
+// Big cities and reservations, for people who turn them on.
+let landMap = null, landList = [], landD = null;
+async function placeLands() {
+  const r = route(); if (!r || S.set.borders !== 2 || placeLands.id === r.id) return; placeLands.id = r.id; landList = []; landD = null;
+  try { landMap ??= await (await fetch('/lands.json')).json(); if (route() === r) landList = landVisits(r, landMap); }
+  catch (e) { placeLands.id = null; console.warn('cities and reservations', e.message); }
+}
+function watchLands() {
+  const was = landD; landD = S.d; if (S.set.borders !== 2 || was === null || S.d - was > 5 * MI) return;
+  for (const x of landList) {
+    const passed = d => was < d && S.d >= d, once = k => { if (now() - (borderSaid.get(k) ?? 0) < 1200) return false; borderSaid.set(k, now()); return true; }, res = x.kind === 'res', name = res ? `the ${x.name}` : x.name;
+    if (x.d > 0 && passed(x.d) && once(`in ${x.name}`)) { say(res ? `You're entering ${name}.` : `Welcome to ${name}!`); splash(res ? '🪶' : '🏙️', res ? 'Entering' : 'Welcome to', x.name, res ? 'Tribal law applies here' : ''); }
+    else if (x.end < route().dist - MI && passed(x.end) && once(`out ${x.name}`)) { say(`You're leaving ${name}.`); splash(res ? '🪶' : '👋', 'Now leaving', x.name, ''); }
+  }
 }
 let wetSaid = null;
 function speakWeather() {
@@ -2079,7 +2126,7 @@ function onFix(g) {
     if (g.speed > 11 && dt > 0 && dt < 20 && S.d > before && S.d - before < 60 * dt) { paceAcc.real += dt; paceAcc.model += P.modelTime(route(), S.d) - P.modelTime(route(), before); }
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
     if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
-    speakGuidance(); watchBorders(); watchLimits(); watchWild();
+    speakGuidance(); watchBorders(); watchLands(); watchLimits(); watchWild();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     if (g.speed > 13) for (const w of S.work) {
       if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;

@@ -35,3 +35,12 @@ Still missing: ordinary gas stations (Shell, Exxon, Sinclair...) are left out on
 ## Speed limit accuracy
 
 Limits come from OpenStreetMap and sometimes disagree with the posted signs (seen on the December 2026 trip). Some stretches have none at all, such as most of I-84 from Ontario to Baker City, Oregon (about 72 miles). Ideas: a one-tap "sign says something else" button that saves your correction with the place, and state DOT speed limit data where it exists.
+
+## Cities, reservations and land
+
+All optional, and off until turned on in Setup. All nationwide.
+
+- **Welcomes** for federal reservations and cities over 150,000 people (suburbs within 25 miles of a city twice their size are skipped): US Census Bureau outlines in `public/lands.json`. Rebuild with `node tools/make-lands.mjs`. State reservations and Honolulu aren't in it.
+- **Where am I?** (`lib/here.js`, `/api/where`) asks the Census Bureau, the BLM and the US Forest Service about one point.
+- **Land cessions** come from Charles Royce's government maps of 1784 to 1894. They have gaps (St. Louis has no record) and leave out many peoples. Native Land Digital covers homelands better, but needs a free key and restricts storing its data, so for now the app only links to it.
+- **Public land on the map** is the BLM's own tile set. It goes no closer than about zoom 13.

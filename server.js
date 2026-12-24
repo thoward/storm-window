@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
+import { lookAt } from './lib/here.js';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
 import { EVENTS, laneNote, parseEvents } from './lib/work.js';
 import { business, cleanPlace } from './lib/places.js';
@@ -297,6 +298,19 @@ async function apiRadar() {
 // ---- tiles: cached on this laptop so covered ground works without signal ----
 const memo = new Map();
 const remember = (k, v) => { memo.set(k, v); if (memo.size > 1200) memo.delete(memo.keys().next().value); return v; };
+/** Public land, colored by who manages it. The lines move rarely, so tiles are kept for a day. */
+async function landTile(z, x, y) {
+  const k = `land/${z}/${x}/${y}`; if (memo.has(k)) return memo.get(k);
+  const r = await get(`https://gis.blm.gov/arcgis/rest/services/lands/BLM_Natl_SMA_Cached_without_PriUnk/MapServer/tile/${z}/${y}/${x}`);
+  return remember(k, { type: 'image/png', body: Buffer.from(await r.arrayBuffer()), age: 86400 });
+}
+/** Rounded to about 100 m. An answer with a missing part isn't kept, so asking again can fill it in. */
+async function apiWhere(b) {
+  const lon = +(+b?.lon).toFixed(3), lat = +(+b?.lat).toFixed(3); if (b?.lon == null || b?.lat == null || !(Math.abs(lon) <= 180 && Math.abs(lat) <= 90)) throw new HttpError(400, 'Need a position');
+  const k = `where/${lon},${lat}`; if (memo.has(k)) return memo.get(k);
+  const v = { ...await lookAt(lon, lat, async u => (await get(u, { timeout: 12000 })).json()), town: townNear(lon, lat) ?? null };
+  return v.failed.length ? v : remember(k, v);
+}
 async function radarTile(layer, z, x, y) {
   if (!/^(nexrad-n0q-900913(-m\d\dm)?|hrrr::REFP-F\d{4}-\d{12}|goes_(east|west)_conus_ch13)$/.test(layer)) throw new HttpError(404, 'Unknown layer');
   const live = layer.startsWith('hrrr') ? '' : Math.floor(now() / 300), k = `${layer}/${live}/${z}/${x}/${y}`;
@@ -881,6 +895,7 @@ async function handle(req, url) {
     case '/api/here': { const b = await body(req); book.here(b); if (b.nav) drive = { t: now(), arrive: Number.isFinite(b.arrive) ? b.arrive : null, pace: b.pace >= 0.5 && b.pace <= 2 ? b.pace : 1 }; return shareView(); }
     case '/api/days': return apiDays(await body(req));
     case '/api/saved': return apiSaved(await body(req));
+    case '/api/where': return apiWhere(await body(req));
     case '/api/places': return apiPlaces(await body(req));
     case '/api/business': return apiBusiness(await body(req));
     case '/api/around': return apiAround(await body(req));
@@ -912,6 +927,7 @@ async function handle(req, url) {
   let m;
   if ((m = p.match(/^\/tiles\/elev\/(\d{1,2})\/(\d+)\/(\d+)$/))) return elevTile(m[1], m[2], m[3]);
   if ((m = p.match(/^\/tiles\/radar\/([\w:-]+)\/(\d+)\/(\d+)\/(\d+)$/))) return radarTile(m[1], m[2], m[3], m[4]);
+  if ((m = p.match(/^\/tiles\/land\/(\d{1,2})\/(\d+)\/(\d+)$/))) return landTile(m[1], m[2], m[3]);
   if ((m = p.match(/^\/tiles\/base\/(\d+)\/(\d+)\/(\d+)$/))) return baseTile(m[1], m[2], m[3]);
   if ((m = p.match(/^\/tiles\/shade\/(\d+)\/(\d+)\/(\d+)$/))) return cached(`shade/${m[1]}/${m[2]}/${m[3]}.png`, `${OFM}/natural_earth/ne2sr/${m[1]}/${m[2]}/${m[3]}.png`, 'image/png');
   if ((m = p.match(/^\/tiles\/sprite\/(ofm(?:@2x)?)\.(json|png)$/))) return cached(`sprite/${m[1]}.${m[2]}`, `${OFM}/sprites/ofm_f384/${m[1]}.${m[2]}`, TYPES['.' + m[2]]);
