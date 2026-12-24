@@ -52,3 +52,7 @@ All optional, and off until turned on in Setup. All nationwide.
 ### Roadside historical markers
 
 Idaho publishes a map layer of its highway history signs, with titles, positions, status and the full wording: `HistoricalMarkerSigns_ViewLayer` on ArcGIS, 317 records, 280 marked active (checked 2026-12). It states no license, so ask the Idaho Transportation Department before copying the wording. OpenStreetMap has some markers with an `inscription` tag, but coverage is thin and many are plaques. No national open set has been found yet. The plan is to use markers as a list of places and subjects, and write a story for each.
+
+### Later: spoken citations
+
+Sources are listed with each story in the app and aren't read aloud. Worth exploring: how to credit them by ear without breaking the mood. Ideas: one short line at the end ("That's from the Idaho State Historical Society"), only inside "Tell me more", or a "Where's that from?" button. Say the publisher and leave out the link. Stories resting on a single source, such as `boise-name`, should get a second one first.
