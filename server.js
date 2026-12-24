@@ -757,7 +757,7 @@ async function apiDays(b) {
     if (!days.list.length) { const live = template(await liveTrip()); if (live && !b.alone) { days.list.push(made(live)); days.cur = 0; } } days.list.push(made(trip));
   } else if (b.do === 'save') { need(); if (i <= days.cur) throw new HttpError(409, 'That day has started already'); const trip = template(b.trip); if (!trip) throw new HttpError(400, 'Nothing to save'); Object.assign(day, { trip, at: now() }); if (Number.isFinite(b.wake) && b.wake >= 0 && b.wake < 24) day.wake = b.wake; }
   else if (b.do === 'wake') { need(); day.wake = num(b.wake, 0, 23.99, 'hour'); }
-  else if (b.do === 'left') { need(); if (i === days.cur) day.left ??= now(); }
+  else if (b.do === 'left') { need(); if (b.at != null) { if (i > days.cur) throw new HttpError(409, 'That day hasn\'t started'); day.left = num(b.at, 1e9, now(), 'time'); if (day.done) day.done.start = day.left; } else if (i === days.cur) day.left ??= now(); } // `at` corrects it
   else if (b.do === 'done') { need(); day.done = b.undo ? null : { start: num(b.start ?? day.left ?? now(), 1e9, 4e9, 'time'), end: num(b.end ?? now(), 1e9, 4e9, 'time') }; }
   else if (b.do === 'start') { need(); if (i < days.cur) throw new HttpError(409, 'That day is behind you'); const was = days.list[days.cur]; if (i > days.cur) { was.done ??= { start: was.left ?? now(), end: now() }; drive.arrive = null; } days.cur = i; day.done = null; }
   else if (b.do === 'drop') { need(); if (i <= days.cur) throw new HttpError(409, 'Only days ahead can be removed'); days.list.splice(i, 1); }
