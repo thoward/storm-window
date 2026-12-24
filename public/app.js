@@ -6,6 +6,7 @@ import * as L from '/lib/places.js';
 import * as B from '/borders.js';
 import { visits as landVisits } from '/lands.js';
 import { sentences } from '/aloud.js';
+import * as T from '/stories.js';
 import * as W from '/wildlife.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
@@ -18,7 +19,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, stories: 0, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -99,10 +100,10 @@ function speakWaiting() {
     speechSynthesis.speak(u);
   }
 }
-const hush = () => { waiting.length = 0; reading = null; speechSynthesis?.cancel(); readButton(); };
+const hush = () => { waiting.length = 0; reading = null; taleCard(null); speechSynthesis?.cancel(); readButton(); };
 // ---- reading a panel aloud, when asked. Works with Voice off too, since it was asked for. ----
 let reading = null;
-const SILENT = new Set(['plan', 'settings', 'fuel', 'share']); // mostly forms, and friends' messages have their own setting
+const SILENT = new Set(['stories', 'plan', 'settings', 'fuel', 'share']); // mostly forms, and friends' messages have their own setting
 function panelText() {
   if (!S.tab || SILENT.has(S.tab) || S.open?.fav) return [];
   const out = [$('sheetTitle').textContent];
@@ -114,7 +115,7 @@ function panelText() {
 }
 function readButton() {
   const b = $('sheetRead'), pill = $('readStop'); b.hidden = !window.speechSynthesis || !reading && panelText().slice(1).join('').length < 60;
-  b.textContent = reading ? '⏹' : '🔊'; b.setAttribute('aria-label', reading ? 'Stop reading' : 'Read this aloud'); pill.hidden = !reading || !$('sheet').hidden;
+  b.textContent = reading ? '⏹' : '🔊'; b.setAttribute('aria-label', reading ? 'Stop reading' : 'Read this aloud'); pill.hidden = !reading || !!reading.tale || !$('sheet').hidden;
 }
 function readAloud() {
   if (reading) return stopReading();
@@ -123,12 +124,12 @@ function readAloud() {
 }
 function readOn() {
   const r = reading; if (!r || r.u || waiting.length || speechSynthesis.speaking || speechSynthesis.pending) return;
-  if (r.i >= r.parts.length) { reading = null; hiss(1.5); return readButton(); }
+  if (r.i >= r.parts.length) { reading = null; hiss(1.5); readButton(); return r.tale && taleDone(r.tale, r.extra); }
   const u = r.u = new SpeechSynthesisUtterance(r.parts[r.i]); u.lang = 'en-US'; u.onstart = () => hiss(60);
   u.onend = u.onerror = () => { soundAt = now(); if (reading !== r || r.u !== u) return; r.u = null; r.i++; setTimeout(readOn, 60); };
   speechSynthesis.speak(u);
 }
-function stopReading() { const mid = reading?.u; reading = null; if (mid) speechSynthesis.cancel(); hiss(1); readButton(); }
+function stopReading() { taleCard(null); const mid = reading?.u; reading = null; if (mid) speechSynthesis.cancel(); hiss(1); readButton(); }
 /** Car Bluetooth drops the first moment of sound after a silence. Play a hiss too faint to hear first, so the words arrive whole. */
 let soundAt = 0, hissing = null;
 function hiss(secs) {
@@ -656,6 +657,7 @@ function renderMenu() {
     + `<div class="tiles mid">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', 'Radar', S.set.radar)}${b('voice', S.set.voice ? '🔊' : '🔇', 'Voice', S.set.voice)}${S.nav ? '' : b('days', '📅', 'Days')}${S.nav ? '' : b('spot', '⭐', 'Save spot')}${b('fuel', '⛽', 'Fuel')}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
     + (S.nav ? `<div class="tiles small">${b('ahead', '', 'Ahead')}${b('stops', '', 'Stops')}${b('days', '', 'Days')}${b('routes', '', 'Routes')}${b('settings', '', 'Setup')}${b('end', '', 'End')}</div>` : '')
     + (S.set.whereAmI ? `<button type="button" class="fresh" data-m="whereami">📍 Where am I?<u>County, land and history</u></button>` : '')
+    + (tales.list.length ? `<button type="button" class="fresh" data-m="stories">🎧 Stories<u>${S.set.stories ? 'On' : 'Off'} · ${tales.list.length} on this route</u></button>` : '')
     + `<button type="button" class="fresh" data-m="about">Forecast ${ago(S.wxAt)} · warnings ${ago(S.alertsAt)}<u>About the data</u></button>`;
   $('menu').querySelectorAll('[data-m]').forEach(x => x.onclick = () => {
     const m = x.dataset.m;
@@ -694,7 +696,7 @@ function render() {
 }
 
 // ---- sheets ----
-const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', passport: 'Passport', fuel: 'Fuel log', days: 'Days' };
+const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', passport: 'Passport', stories: 'Stories', fuel: 'Fuel log', days: 'Days' };
 function openTab(t) { if (S.tab !== t) { showMenu(false); S.shareView = 'chat'; } S.open = null; S.tab = S.tab === t ? null : t; $('sheet').hidden = !S.tab; if (S.tab) { document.activeElement?.blur(); renderTab(); $('sheet').scrollTop = 0; } renderButtons(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || b.dataset.tab === 'settings' ? b.dataset.tab : 'plan'));
 $('sheetClose').onclick = () => openTab(S.tab);
@@ -926,6 +928,15 @@ const TABS = {
     if (q('#newLink')) { all('#newFor, #newExact, #newSpeed', s => s.onchange = () => { S.linkDraft = { hours: +q('#newFor').value, exact: q('#newExact').value === '1', speed: q('#newSpeed').value === '1' }; }); q('#newWho').oninput = e => { S.whoDraft = e.target.value; }; q('#newLink').onclick = () => { const who = q('#newWho').value.trim(); if (!who) { q('#newWho').focus(); return notice('Add your friend\'s name first.'); } act({ do: 'add', who, hours: +q('#newFor').value, exact: q('#newExact').value === '1', speed: q('#newSpeed').value === '1' }, () => { S.whoDraft = ''; S.linkDraft = null; sendLink(S.share.list.at(-1)); }); }; q('#myName').onchange = e => quiet({ name: e.target.value }); const fg = q('#forget'); if (fg) fg.onclick = () => { if (fg.dataset.sure) act({ do: 'forget' }); else { fg.dataset.sure = 1; fg.textContent = 'Clear the trail and past stops?'; } }; }
     if (chat || !v.list.length) { msgSeen = Math.max(msgSeen, v.msgs.at(-1)?.id ?? 0); localStorage.setItem('msgSeen', msgSeen); $('bMenu').classList.toggle('dot', unread() > 0); }
     const m = q('.msgs'); if (m) m.scrollTop = 1e9;
+  },
+  stories(box) {
+    const left = tales.list.filter(x => x.d > S.d || !S.nav), gone = tales.list.filter(x => S.nav && x.d <= S.d), row = x => `<details class="story"><summary><b>${esc(x.s.title)}</b><small>${esc(x.s.place)} · ${S.nav && x.d > S.d ? `${miles(x.d - S.d)} ahead · ` : ''}${Math.max(1, Math.round(T.length(x.s) / 60))} min${tales.told.has(x.s.id) ? ' · told' : ''}</small></summary>${[...x.s.text, ...(x.s.more ?? [])].map(t => `<p data-mute>${esc(t)}</p>`).join('')}<small>Sources: ${x.s.src.map(([n, u]) => `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join(', ')}. Checked ${esc(x.s.checked)}.</small></details><div class="chips"><button type="button" data-tell="${esc(x.s.id)}">▶ Play</button>${x.s.stop && x.d > S.d ? `<button type="button" data-halt="${esc(x.s.id)}">Stop at ${esc(x.s.stop.name)}</button>` : ''}</div>`;
+    const opened = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.id)); 
+    box.innerHTML = `<button class="wide" id="talesOn" aria-pressed="${!!S.set.stories}">${S.set.stories ? '🎧 Stories are on. Turn off' : '🎧 Turn stories on'}</button><p>Short stories about the places you pass. Directions and alerts always come first, and each story plays by itself just once.</p>${tales.quiet > now() ? `<button class="wide" id="talesBack">Quiet for ${span(tales.quiet - now())} more. Start again now</button>` : ''}`
+      + (left.length ? `<h3>Coming up</h3>${left.map(row).join('')}` : '') + (gone.length ? `<h3>Behind you</h3>${gone.reverse().map(row).join('')}` : '') + (tales.list.length ? '' : '<p>No stories on this route yet.</p>');
+    box.querySelectorAll('.story').forEach((d, i) => { d.dataset.id = String(i); d.open = opened.has(String(i)); });
+    box.querySelector('#talesOn').onclick = () => { S.set.stories = S.set.stories ? 0 : 1; if (!S.set.stories && reading?.tale) stopReading(); unlockAudio(); saveSettings(); renderTab(); }; const b = box.querySelector('#talesBack'); if (b) b.onclick = () => { tales.quiet = 0; renderTab(); };
+    const by = id => tales.list.find(x => x.s.id === id).s; box.querySelectorAll('[data-tell]').forEach(b => b.onclick = () => { openTab('stories'); tellTale(by(b.dataset.tell)); }); box.querySelectorAll('[data-halt]').forEach(b => b.onclick = () => stopAtTale(by(b.dataset.halt)));
   },
   passport(box) {
     const v = S.pass; if (!v || now() - v.at > 60 && !v.busy) { if (v) v.busy = true; api('/api/passport', undefined, 15e3).then(j => { S.pass = { ...j, at: now() }; }, () => { S.pass = { ...(v ?? {}), at: now(), busy: false, bad: true }; }).finally(() => { if (S.tab === 'passport') renderTab(); }); }
@@ -1455,7 +1466,7 @@ async function loadSights() {
   placeSights(); if (S.tab === 'stops' && S.kind === 'sight' && !S.open) renderTab();
 }
 function placeSights() {
-  const r = route(); if (!r) return; placeFavs(); placeBorders(); placeLands(); placeWild();
+  const r = route(); if (!r) return; placeFavs(); placeBorders(); placeLands(); placeTales(); placeWild();
   S.sights = rawSights.map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
     // The better it is, the farther off the road it may be.
     .filter(p => p.off < (p.score >= 5 ? 20e3 : p.score >= 3 ? 9e3 : 4e3) && p.d > 1000 && p.d < r.dist - 1000 && !(p.off > 4000 && p.d < 3000)).sort((a, b) => a.d - b.d);
@@ -2097,6 +2108,39 @@ function watchLands() {
     else if (x.end < route().dist - MI && passed(x.end) && once(`out ${x.name}`)) { say(`You're leaving ${name}.`); splash(res ? '🪶' : '👋', 'Now leaving', x.name, ''); }
   }
 }
+// ---- stories: told near the places they're about, only when turned on ----
+const tales = { id: null, data: null, list: [], zones: [], quiet: 0, last: 0, offer: null, told: new Set(JSON.parse(localStorage.getItem('talesTold') ?? '[]')) };
+async function placeTales() {
+  const r = route(); if (!r || tales.id === r.id) return; tales.id = r.id;
+  try { tales.data ??= await (await fetch('/stories.json')).json(); if (route() === r) { tales.list = T.onRoute(r, tales.data.stories); tales.zones = T.quietOn(r, tales.data.quiet); } }
+  catch (e) { tales.id = null; console.warn('stories', e.message); }
+}
+/** Starts one when its place is near and nothing else needs your ears. */
+function watchTales() {
+  if (reading?.tale && tales.zones.some(z => S.d >= z.a && S.d < z.b)) return stopReading();
+  if (!S.set.stories || S.trip.paused || reading || waiting.length || window.speechSynthesis?.speaking || now() < tales.quiet || now() - tales.last < 60 || (S.gps?.speed ?? 0) < 8) return;
+  const step = nextStep(); if (step && step.d - S.d < S.gps.speed * 45) return;
+  const x = T.pick(tales.list, tales.zones, S.d, tales.told, S.gps.speed); if (x) tellTale(x.s);
+}
+function tellTale(s, extra = false) {
+  if (!window.speechSynthesis) return; stopReading(); tales.told.add(s.id); try { localStorage.setItem('talesTold', JSON.stringify([...tales.told].slice(-500))); } catch {}
+  const r = reading = { parts: sentences(extra ? s.more : [s.title, ...s.text]), i: 0, u: null, tale: s, extra }; unlockAudio(); readButton(); taleCard(s, extra); soundLead(() => { if (reading === r) readOn(); });
+}
+function taleDone(s, extra) {
+  tales.last = now(); if (extra || !s.more) return taleCard(null);
+  taleCard(s, false, true); clearTimeout(tales.offer); tales.offer = setTimeout(() => { if (!reading) taleCard(null); }, 20000);
+}
+function taleCard(s, extra, over) {
+  clearTimeout(tales.offer); document.querySelector('.tale')?.remove(); if (!s) return;
+  const e = document.createElement('div'); e.className = 'tale'; e.setAttribute('role', 'region'); e.setAttribute('aria-label', 'Story');
+  e.innerHTML = `<div><small>🎧 ${esc(s.place)}</small><b>${esc(s.title)}</b></div><div class="acts">${over ? '' : '<button type="button" data-a="skip">Skip</button>'}${s.more && !extra ? '<button type="button" data-a="more">Tell me more</button>' : ''}<button type="button" data-a="quiet">Quiet for 30 min</button></div>`;
+  e.onclick = ev => { const a = ev.target.dataset?.a; if (!a) return; if (a === 'more') return tellTale(s, true); if (a === 'quiet') { tales.quiet = now() + 1800; notice('No stories for 30 minutes.'); } tales.last = now(); stopReading(); }; $('top').append(e);
+}
+/** Adds the place in a story as a stop. */
+function stopAtTale(s) {
+  const [lon, lat] = s.stop.at, id = `story-${s.id}`; if (S.trip.stops.some(x => x.id === id)) return notice('That stop is already on your trip.');
+  addStop({ id, kind: 'sight', name: s.stop.name, town: s.place, lon, lat, d: P.project(route(), [lon, lat]).d, type: 'history', label: 'From a story' }, s.stop.min); S.open = null; applyStops(); notice(`${s.stop.name} added. Check that it's open.`);
+}
 let wetSaid = null;
 function speakWeather() {
   if (S.trip.paused) return;
@@ -2189,7 +2233,7 @@ function onFix(g) {
     if (g.speed > 11 && dt > 0 && dt < 20 && S.d > before && S.d - before < 60 * dt) { paceAcc.real += dt; paceAcc.model += P.modelTime(route(), S.d) - P.modelTime(route(), before); }
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
     if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
-    speakGuidance(); watchBorders(); watchLands(); watchLimits(); watchWild();
+    speakGuidance(); watchBorders(); watchLands(); watchTales(); watchLimits(); watchWild();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     if (g.speed > 13) for (const w of S.work) {
       if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;

@@ -44,3 +44,11 @@ All optional, and off until turned on in Setup. All nationwide.
 - **Where am I?** (`lib/here.js`, `/api/where`) asks the Census Bureau, the BLM and the US Forest Service about one point.
 - **Land cessions** come from Charles Royce's government maps of 1784 to 1894. They have gaps (St. Louis has no record) and leave out many peoples. Native Land Digital covers homelands better, but needs a free key and restricts storing its data, so for now the app only links to it.
 - **Public land on the map** is the BLM's own tile set. It goes no closer than about zoom 13.
+
+## Stories
+
+`public/stories.json` holds short pieces written to be heard, each with a position, its sources and the month it was checked. `public/stories.js` decides when to tell one. The first set covers I-84 from Glenns Ferry to Multnomah Falls. Each is a rewrite from its sources in new words, except one poem from 1901, which is in the public domain. Review them about once a year, modern topics first. `quiet` lists stretches, such as Cabbage Hill, where nothing plays.
+
+### Roadside historical markers
+
+Idaho publishes a map layer of its highway history signs, with titles, positions, status and the full wording: `HistoricalMarkerSigns_ViewLayer` on ArcGIS, 317 records, 280 marked active (checked 2026-12). It states no license, so ask the Idaho Transportation Department before copying the wording. OpenStreetMap has some markers with an `inscription` tag, but coverage is thin and many are plaques. No national open set has been found yet. The plan is to use markers as a list of places and subjects, and write a story for each.
