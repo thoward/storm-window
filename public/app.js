@@ -2,6 +2,7 @@ import * as P from '/lib/plan.js';
 import * as O from '/lib/outlook.js';
 import * as F from '/lib/fuel.js';
 import * as Y from '/lib/days.js';
+import * as L from '/lib/places.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
 
@@ -19,7 +20,7 @@ const S = {
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
   samples: [], work: [], workInfo: null, report: [], reportInfo: { states: [], at: {}, needKey: [], failed: [] }, quick: null, alerts: [], wxAt: 0, alertsAt: 0, radar: null,
   gps: null, d: 0, nav: false, view: 'overview', scrub: null, range: 12, tab: null, routes: null,
-  plan: null, food: [], spots: [], sights: [], sightState: '', sightsFor: null, sightAll: false, pois: [], poisFor: null, poiState: '', kind: 'all', more: 25, open: null, // open: the stop being looked at
+  plan: null, food: [], spots: [], sights: [], favs: [], sightState: '', sightsFor: null, sightAll: false, pois: [], poisFor: null, poiState: '', kind: 'all', more: 25, open: null, // open: the stop being looked at
 };
 if (S.set.v < 2) { // travel times used to run 15% long; the learned pace made up for it
   if (localStorage.getItem('settings')) S.set.pace = clamp(S.set.pace / 0.87, 0.7, 1.4);
@@ -153,7 +154,14 @@ function compute() {
   if (!S.nav && S.trip.departAt > now()) S.trip.stayFrom ??= now(); // 0 means: they told us how long since they slept
   const o = options(), sched = P.schedule(route(), o), pts = P.alongRoute(S.samples, sched);
   const advice = S.samples.some(s => s.wx) ? P.holdAdvice(route(), S.samples, options({ noHold: true })) : null;
-  const ideas = S.samples.some(s => s.wx) && S.pois.length ? P.planStops(route(), S.samples, o, S.pois, { tank: S.set.tank * MI, sinceFuel: S.editDay ? 0 : used.fuel, sinceSleep: rested() || S.editDay ? 0 : used.sleep, open: suits, sinceMeal: S.editDay ? 0 : used.meal, food: S.food }, o.holds ? null : advice) : { stops: [], gaps: [] };
+  const planWith = (pois, food) => P.planStops(route(), S.samples, o, pois, { tank: S.set.tank * MI, sinceFuel: S.editDay ? 0 : used.fuel, sinceSleep: rested() || S.editDay ? 0 : used.sleep, open: suits, sinceMeal: S.editDay ? 0 : used.meal, food }, o.holds ? null : advice);
+  let ideas = { stops: [], gaps: [] };
+  if (S.samples.some(s => s.wx) && S.pois.length) {
+    // Leave out places you don't like, unless that would leave you short of fuel.
+    const pois = S.pois.filter(p => !L.dodge(places, p, 'gas')), food = S.food.filter(p => !L.dodge(places, p, 'food')); ideas = planWith(pois, food);
+    const rough = new Set(ideas.stops.filter(x => x.why === 'sleep' && L.dodge(places, x.poi, 'lot')).map(x => x.poi.id)); if (rough.size) ideas = planWith(pois.filter(p => !rough.has(p.id) && !L.dodge(places, p, 'lot')), food);
+    if (pois.length < S.pois.length && ideas.gaps.length) { const all = planWith(S.pois, food); if (all.gaps.length < ideas.gaps.length) ideas = all; }
+  }
   S.plan = { o, sched, suggested: ideas.stops, gaps: ideas.gaps, pts, zones: P.zones(pts), storm: P.nextStorm(pts, sched), advice };
   checkHours(); mealHours(); render();
 }
@@ -303,6 +311,7 @@ function drawRoute() {
     if (S.trip.hold && S.plan.o.holds) pin(`⏸ until ${esc(clock(S.trip.hold.until, S.trip.hold.d))}`, 'wxm', P.pointAt(r, S.plan.o.holds[0].d));
     active().forEach(s => pin(`${stopIcon(s)} ${esc(s.name)}, ${span(s.sec)}`, 'wxm', [s.lon, s.lat], () => openStop(s)));
     S.plan.suggested.forEach(x => pin(`${stopIcon(x.poi)} ${esc(x.poi.name)}?`, 'wxm maybe', [x.poi.lon, x.poi.lat], () => openStop(x.poi, x.min)));
+    S.favs.filter(p => p.d > d0 && p.like >= 0 && !favInTrip(p)).forEach(p => pin(`★ ${stopIcon(p)}`, 'wxm', [p.lon, p.lat], () => openStop(p), 6));
     S.pois.filter(p => p.d > d0).forEach(p => pin(p.kind === 'rest' ? '🅿️' : '⛽', 'wxm maybe', [p.lon, p.lat], () => openStop(p), 7));
   }
   placePins();
@@ -603,7 +612,7 @@ function showMenu(on) { $('menu').hidden = !on; $('bMenu').setAttribute('aria-ex
 function renderMenu() {
   const ago = t => t ? (now() - t < 90 ? 'just now' : `${span(now() - t)} ago`) : 'not yet', b = (id, icon, label, on) => `<button type="button" data-m="${id}" ${on === undefined ? '' : `aria-pressed="${on}"`}><i>${icon}</i>${label}</button>`;
   $('menu').innerHTML = (S.nav ? `<div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}${S.set.sights ? b('sights', '🔭', 'Sights') : ''}</div>` : '')
-    + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}${b('days', '📅', 'Days')}${b('fuel', '⛽', 'Fuel log')}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
+    + `<div class="tiles">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', `Radar ${S.set.radar ? 'on' : 'off'}`, S.set.radar)}${b('voice', '🔊', `Voice ${S.set.voice ? 'on' : 'off'}`, S.set.voice)}${b('days', '📅', 'Days')}${b('spot', '⭐', 'Save this spot')}${b('fuel', '⛽', 'Fuel log')}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
     + (S.nav ? `<div class="tiles small">${b('ahead', '', 'Ahead')}${b('stops', '', 'Stops')}${b('routes', '', 'Routes')}${b('settings', '', 'Setup')}${b('end', '', 'End trip')}</div>` : '')
     + `<button type="button" class="fresh" data-m="about">Forecast ${ago(S.wxAt)} · warnings ${ago(S.alertsAt)}<u>About the data</u></button>`;
   $('menu').querySelectorAll('[data-m]').forEach(x => x.onclick = () => {
@@ -611,6 +620,7 @@ function renderMenu() {
     if (m === 'radar') { S.set.radar = !S.set.radar; saveSettings(); showRadar(); return showMenu(true); }
     if (m === 'voice') { S.set.voice = !S.set.voice; if (!S.set.voice) hush(); saveSettings(); return showMenu(true); }
     showMenu(false);
+    if (m === 'spot') return saveSpot();
     if (m === 'sights') { S.kind = 'sight'; S.more = 8; openTab('stops'); $('sheetBody').querySelector('[data-kind=sight]')?.closest('.chips').previousElementSibling.scrollIntoView(); } else if (m === 'pause') pause(!S.trip.paused); else if (m === 'end') endNav(); else if (TITLES[m]) openTab(m); else quick(m);
   });
 }
@@ -684,6 +694,7 @@ const TABS = {
     box.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { const t = +b.dataset.t; openTab(S.tab); if (t > stripSpan()[1]) S.range = t - S.plan.sched.start < 12 * 3600 ? 12 : Infinity; renderButtons(); setScrub(t); });
   },
   stops(box) {
+    if (S.open?.fav) return favForm(box, S.open);
     if (!S.plan) return;
     if (S.open?.spot) return foodList(box, S.open);
     if (S.open) return stopDetail(box, S.open);
@@ -691,8 +702,8 @@ const TABS = {
     const al = storm && storm.from.t - now() < 8 * 3600 && topAlert(storm.worst);
     const mine = S.trip.stops.filter(s => !s.done), WHY = { storm: '⏳ Wait out the storm', fuel: 'Fuel up', sleep: '😴 Sleep', meal: '🍔 Meal' }, opt = (v, l, cur) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${l}</option>`;
     const fm = Math.round(used.fuel / MI / 20) * 20, sh = rested() ? 0 : Math.round(used.sleep / 3600), em = Math.round(used.meal / 3600);
-    const list = S.pois.filter(p => p.d > sched.d0 && !on.has(p.id) && (S.kind === 'all' || p.kind === S.kind) && hoursAt(p, sched.eta(p.d)).open !== false), hrs = p => hoursAt(p, sched.eta(p.d)).text;
-    const row = (p, i, attr, right, sub) => `<button class="row" ${attr}="${i}"><span class="ic">${stopIcon(p)}</span><span class="grow"><b>${esc(p.name)}</b><small>${sub}</small></span><span class="t">${right}</span></button>`;
+    const list = S.pois.filter(p => p.d > sched.d0 && !on.has(p.id) && (S.kind === 'all' || p.kind === S.kind) && hoursAt(p, sched.eta(p.d)).open !== false).sort((x, y) => L.rank(places, y) - L.rank(places, x)), hrs = p => hoursAt(p, sched.eta(p.d)).text;
+    const row = (p, i, attr, right, sub) => `<button class="row" ${attr}="${i}"><span class="ic">${stopIcon(p)}</span><span class="grow"><b>${p.name && p.lon ? mark(p) : ''}${esc(p.name)}</b><small>${sub}</small></span><span class="t">${right}</span></button>`;
     const spots = S.kind === 'food' ? S.spots.filter(s => s.d > sched.d0).map(s => Object.assign(s, { n: eats(s).length })).filter(s => s.n) : [];
     const mealBy = p => { const x = [...mine.filter(s => s.on !== false), ...suggested.map(s => s.poi)].find(s => s.kind !== 'food' && Math.abs(s.d - p.d) < 2.5 * MI); return x ? `by your ${esc(x.name)} stop` : ''; };
     const wx = (p, t) => { const w = nearest(p.d)?.wx, x = P.weatherAt(w, t); return x ? `${x.icon} ${tempF(x.temp)}` : ''; };
@@ -703,12 +714,12 @@ const TABS = {
       + `<h3>Suggested</h3><div class="pair" ${S.editDay ? 'hidden' : ''}><label>Since fill-up<select id="uf">${[...new Set([0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, fm])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} mi` : 'Just filled', fm)).join('')}</select></label><label>Driving since sleep<select id="us">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, sh])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just slept', sh)).join('')}</select></label><label>Driving since a meal<select id="um">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, em])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just ate', em)).join('')}</select></label></div>`
       + (S.poisFor === route().id ? S.plan.gaps : []).map(g => `<p class="warn">⛽ ${gapText(g, sched.d0)}</p>`).join('')
       + (suggested.length ? suggested.map((x, i) => row(x.why === 'meal' ? { kind: 'food', name: `Meal in ${x.poi.town || townAt(x.poi.d)}` } : x.poi, i, 'data-sug', `${span(x.min * 60)}<small>${clock(x.at, x.poi.d)}</small>`, (x.why === 'meal' ? [miles(x.poi.d - sched.d0), `${eats(spotOf(x.poi)).length} places likely open`, mealBy(x.poi), `top pick: ${esc(x.poi.name)}`] : [WHY[x.why], esc(x.poi.town ?? ''), miles(x.poi.d - sched.d0), hoursAt(x.poi, x.at).text]).filter(Boolean).join(' · '))).join('') + `<button class="primary" id="addAll">Add all ${suggested.length}</button><p class="dim"><small>You can change or skip each one afterwards.</small></p>` : '<p class="dim">Nothing more needed for fuel or sleep.</p>')
-      + `<h3>All stops ahead</h3><div class="chips">${[['all', 'All'], ['truck', 'Truck stops'], ['rest', 'Rest areas'], ['food', 'Food'], ['sight', '🔭 Sights']].map(([k, l]) => `<button data-kind="${k}" aria-pressed="${S.kind === k}">${l}</button>`).join('')}</div>`
+      + `<h3>All stops ahead</h3><div class="chips">${[['all', 'All'], ['fav', '★ Favorites'], ['truck', 'Truck stops'], ['rest', 'Rest areas'], ['food', 'Food'], ['sight', '🔭 Sights']].map(([k, l]) => `<button data-kind="${k}" aria-pressed="${S.kind === k}">${l}</button>`).join('')}</div>`
       + (S.poiState ? `<p class="dim">${esc(S.poiState)}</p>` : '')
       + (S.kind === 'food' ? spots.map((s, i) => row({ kind: 'food', name: s.town || townAt(s.d) }, i, 'data-spot', `${miles(s.d - sched.d0)}<small>${clock(sched.eta(s.d), s.d)}</small>`, `${s.n} place${s.n > 1 ? 's' : ''} likely open`)).join('') : '')
-      + (S.kind === 'sight' ? sightRows(sched, on, row) : '')
+      + (S.kind === 'fav' ? favRows(sched, row) : '') + (S.kind === 'sight' ? sightRows(sched, on, row) : '')
       + list.slice(0, S.more).map((p, i) => row(p, i, 'data-poi', `${miles(p.d - sched.d0)}<small>${clock(sched.eta(p.d), p.d)}</small>`, [esc(p.town ?? ''), p.kind === 'rest' ? (p.noToilets ? 'parking only' : 'rest area') : '', p.mile && p.mile !== 'NA' && esc(/^\d/.test(p.mile) ? `mile ${p.mile}` : p.mile), p.unsure && 'check which side', hrs(p), wx(p, sched.eta(p.d))].filter(Boolean).join(' · '))).join('')
-      + (list.length > S.more ? '<button class="wide" id="more">Show more</button>' : !list.length && !spots.length && !S.poiState && S.kind !== 'sight' ? '<p class="dim">None found.</p>' : '')
+      + (list.length > S.more ? '<button class="wide" id="more">Show more</button>' : !list.length && !spots.length && !S.poiState && !['sight', 'fav'].includes(S.kind) ? '<p class="dim">None found.</p>' : '')
       + `<p class="dim"><small>Places that will be closed when you arrive are left out${holidayAt(now()) ? ', but holiday hours can differ, so call ahead' : ''}. Rest areas on the other side of the highway are left out. Closures and time limits for overnight parking aren't shown, so check the signs.</small></p>`;
     box.querySelectorAll('[data-on]').forEach(c => c.onchange = () => { mine[+c.dataset.on].on = c.checked; c.blur(); applyStops(); });
     box.querySelectorAll('[data-mine]').forEach(b => b.onclick = () => openStop(mine[+b.dataset.mine]));
@@ -717,7 +728,7 @@ const TABS = {
     box.querySelectorAll('[data-poi]').forEach(b => b.onclick = () => openStop(list[+b.dataset.poi]));
     box.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { S.kind = b.dataset.kind; S.more = S.kind === 'sight' ? 8 : 25; renderTab(); });
     box.querySelectorAll('[data-sight]').forEach(b => b.onclick = () => { const p = sightRows.list[+b.dataset.sight]; openStop(p, p.min); });
-    const sx = box.querySelector('#sightSet'); if (sx) sx.onclick = () => { openTab('settings'); $('cats')?.scrollIntoView({ block: 'center' }); };
+    wireFavs(box); const sx = box.querySelector('#sightSet'); if (sx) sx.onclick = () => { openTab('settings'); $('cats')?.scrollIntoView({ block: 'center' }); };
     const ms = box.querySelector('#moreSights'), as = box.querySelector('#allSights'); if (ms) ms.onclick = () => { S.more += 12; renderTab(); }; if (as) as.onclick = () => { S.sightAll = !S.sightAll; S.more = 8; renderTab(); };
     box.querySelector('#uf').onchange = e => { used.fuel = +e.target.value * MI; saveUsed(); e.target.blur(); compute(); };
     box.querySelector('#us').onchange = e => { used.sleep = +e.target.value * 3600; S.trip.stayFrom = 0; saveUsed(); saveTrip(); e.target.blur(); compute(); };
@@ -949,7 +960,7 @@ function search(box, key) {
 
 // ---- optional stops ----
 const holidayAt = t => { const d = new Date(t * 1000); return /^(12-2[2-5]|12-31|1-1)$/.test(`${d.getMonth() + 1}-${d.getDate()}`); };
-const stopIcon = p => p.night ? '😴' : ({ rest: '🅿️', truck: '⛽', gas: '⛽', food: '🍔', sight: '🔭' })[p.kind] ?? '📍';
+const stopIcon = p => p.night ? '😴' : p.fid && p.uses?.length ? L.USES[p.uses[0]][0] : ({ rest: '🅿️', truck: '⛽', gas: '⛽', food: '🍔', sight: '🔭' })[p.kind] ?? '📍';
 const nearest = d => S.samples.reduce((a, b) => b.wx && (!a || Math.abs(b.d - d) < Math.abs(a.d - d)) ? b : a, null);
 let rawPois = [];
 /** Put places on the current route: distance along it, right side of the road, duplicates merged. */
@@ -1340,7 +1351,7 @@ async function loadSights() {
   placeSights(); if (S.tab === 'stops' && S.kind === 'sight' && !S.open) renderTab();
 }
 function placeSights() {
-  const r = route(); if (!r) return;
+  const r = route(); if (!r) return; placeFavs();
   S.sights = rawSights.map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
     // The better it is, the farther off the road it may be.
     .filter(p => p.off < (p.score >= 5 ? 20e3 : p.score >= 3 ? 9e3 : 4e3) && p.d > 1000 && p.d < r.dist - 1000 && !(p.off > 4000 && p.d < 3000)).sort((a, b) => a.d - b.d);
@@ -1398,13 +1409,25 @@ function sightInfo(p, min) {
 let sightAt = 0, sightTrying = false;
 /** While driving: speak up about one good place at a time, early enough to decide and still make the exit. */
 async function watchSights() {
-  if (!S.nav || !S.plan || S.trip.paused || !onRoute || !S.set.sights || sightTrying || document.hidden || !S.gps || S.gps.speed < 8 || now() - sightAt < 600) return;
+  if (!S.nav || !S.plan || S.trip.paused || !onRoute || (!S.set.sights && !S.favs.length) || sightTrying || document.hidden || !S.gps || S.gps.speed < 8 || now() - sightAt < 240) return;
   const step = nextStep(), v = S.gps.speed; if (step && step.d - S.d < v * 75) return; // not while a turn is coming up
   const tips = openTips().map(tipPlace).filter(x => x.where === 'near').map(x => x.p).filter(p => p.d > S.d + v * 300 && p.d < S.d + v * 2100 && !sightTold.has(p.id));
-  const near = S.sights.filter(p => fits(p) && rankOf(p) >= S.set.sights && p.d > S.d + v * 300 && p.d < S.d + v * 2100 && !sightTold.has(p.id) && !S.trip.stops.some(s => s.id === p.id)).sort((a, b) => rankOf(b) - rankOf(a)).slice(0, 4);
+  const favs = S.favs.filter(p => p.tell && p.like > 0 && p.d > S.d + v * 300 && p.d < S.d + v * 2100 && !sightTold.has(favKey(p)) && !favInTrip(p) && favTimely(p, S.plan.sched.eta(p.d))).sort((a, b) => b.uses.length - a.uses.length || a.d - b.d);
+  const quiet = !S.set.sights || now() - sightAt < 600, near = quiet ? [] : S.sights.filter(p => fits(p) && rankOf(p) >= S.set.sights && p.d > S.d + v * 300 && p.d < S.d + v * 2100 && !sightTold.has(p.id) && !S.trip.stops.some(s => s.id === p.id)).sort((a, b) => rankOf(b) - rankOf(a)).slice(0, 4);
   sightTrying = true;
   try {
-    for (const p of [...tips, ...near]) {
+    for (const p of favs) {
+      const x = await loadDetour(p); if (!x?.route || x.route !== route()?.id || !S.nav) continue;
+      if (x.sec > Math.max(S.set.detour, 20) * 60) { tellSight({ id: favKey(p) }, 'far'); continue; }
+      const lead = (x.exit - S.d) / v; if (lead < 240 || lead > 1200) continue;
+      const s2 = nextStep(); if (s2 && s2.d - S.d < v * 45) return;
+      sightAt = now(); tellSight({ id: favKey(p) }, 'told');
+      const exit = x.step?.exits ? `exit ${x.step.exits.split(';')[0]}` : 'the turn', extra = Math.round(x.sec / 60), hr = hoursAt(p, S.plan.sched.eta(p.d)), min = L.usualMinutes(p.uses);
+      say(`One of your favorites is ahead: ${p.name}. ${p.note ? `${p.note.replace(/[.!?]*$/, '')}. ` : ''}${hr.open === null && p.uses.includes('food') ? 'Its hours aren\'t listed. ' : ''}${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}${extra > 2 ? `, about ${extra} extra minutes of driving` : ''}.`);
+      ask(`★ ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, min); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, min)], ['Not today', () => {}]], 60);
+      return;
+    }
+    for (const p of quiet ? [] : [...tips, ...near]) {
       if (visitable(p, S.plan.sched.eta(p.d) + guessDetour(p) / 2) === false) continue;
       const [x] = await Promise.all([loadDetour(p), about([p])]); if (!x?.route || x.route !== route()?.id || !S.nav) continue;
       if (x.sec > S.set.detour * 60) { tellSight(p, 'far'); continue; }
@@ -1420,16 +1443,101 @@ async function watchSights() {
   } finally { sightTrying = false; }
 }
 setInterval(watchSights, 10e3);
+/** Parked by a place you marked bad for something: say so before anyone gets out. Once per visit. */
+const warned = new Map();
+setInterval(() => {
+  const g = S.gps; if (!g || now() - g.t > 30 || (g.speed ?? 0) > 2) return;
+  for (const f of places) { const text = P.haversine([f.lon, f.lat], [g.lon, g.lat]) < 250 && now() - (warned.get(f.id) ?? 0) > 3 * 3600 && L.caution(f); if (text) { warned.set(f.id, now()); say(text); notice(`⚠️ ${text}`, 60); return; } }
+}, 3000);
+// ---- favorite places: kept on the laptop, with a copy on the phone. Saving works without a signal and catches up later ----
+let places = JSON.parse(localStorage.getItem('places') ?? '[]'), placeQ = JSON.parse(localStorage.getItem('placeQ') ?? '[]');
+const keepPlaces = () => { localStorage.setItem('places', JSON.stringify(places)); localStorage.setItem('placeQ', JSON.stringify(placeQ)); };
+const favKey = p => `${p.fid}@${S.trip.day ?? S.trip.to.name}`, favInTrip = p => S.trip.stops.some(s => s.fid === p.fid || L.samePlace(p, s) || P.haversine([s.lon, s.lat], [p.lon, p.lat]) < 150);
+/** Worth bringing up at time t: right time of day for what it's for, and not known to be closed. */
+function favTimely(p, t) { const h = hoursAt(p, t).open, hour = new Date((t + offsetAt(p.d)) * 1000).getUTCHours(); return h !== false && L.suitsNow(p.uses, { hour, dark: P.sunAltitude(p.lat, p.lon, t) < -3 }).length > 0; }
+function placeFavs() {
+  const r = route(); if (!r) { S.favs = []; return; }
+  S.favs = places.map(f => { const j = P.project(r, [f.lon, f.lat]); return { ...f, fid: f.id, id: f.src ?? `fav-${f.id}`, d: j.d, off: j.off }; }).filter(p => p.off < 24e3 && p.d > 500 && p.d < r.dist - 500).sort((a, b) => a.d - b.d);
+}
+function placesChanged() { keepPlaces(); placeFavs(); if (route()) drawRoute(); }
+let placesBusy = false;
+async function loadPlaces() {
+  if (placesBusy) return; placesBusy = true;
+  try {
+    while (placeQ.length) { const x = placeQ[0]; try { await api('/api/places', x, 12e3); } catch (e) { if (!/can't be saved/.test(e.message)) throw e; } placeQ = placeQ.filter(y => y !== x); keepPlaces(); }
+    const j = await api('/api/places', undefined, 12e3), was = JSON.stringify(places); if (!placeQ.length) places = j.list; if (JSON.stringify(places) !== was) placesChanged();
+  } catch { /* the queue waits for the laptop */ } finally { placesBusy = false; }
+}
+setTimeout(loadPlaces, 2500); setInterval(() => { if (placeQ.length || !document.hidden) loadPlaces(); }, 60e3);
+const newPlace = p => ({ id: Math.random().toString(36).slice(2, 12).padEnd(8, '0'), src: p.id ?? null, osms: p.osms ?? [], kind: p.kind ?? 'place', major: p.major, like: 1, bad: [], info: null, name: p.name, town: p.town ?? (p.d != null ? townAt(p.d) ?? '' : ''), lon: p.lon, lat: p.lat, uses: { truck: ['gas'], gas: ['gas'], food: ['food'], sight: ['fun'] }[p.kind] ?? [], note: '', tell: true, added: Math.floor(now()) });
+function keepPlace(f) { const c = L.cleanPlace(f); if (!c) return false; places = [...places.filter(x => x.id !== c.id), c]; placeQ = [...placeQ.filter(x => x.place?.id !== c.id), { do: 'save', place: c }]; placesChanged(); loadPlaces(); return true; }
+function dropPlace(id) { places = places.filter(x => x.id !== id); placeQ = [...placeQ.filter(x => x.place?.id !== id), { do: 'drop', id }]; placesChanged(); loadPlaces(); }
+/** Keep where the car is right now, before asking anything: these spots have no name and often no signal. */
+function saveSpot() {
+  const g = S.gps; if (!g || now() - g.t > 120) return notice('No fresh location yet. Try again in a moment.');
+  const town = route() && onRoute ? (townAt(S.d) ?? '') : '', f = newPlace({ name: town ? `Spot near ${town.split(',')[0]}` : `Spot saved ${new Date().toLocaleDateString()}`, town, lon: g.lon, lat: g.lat, kind: 'place' });
+  if (!keepPlace(f)) return notice('That spot couldn\'t be saved.');
+  notice('Spot saved. Add what it\'s good for, if you like.', 6); S.open = { fav: L.favOf(places, { ...f, fid: f.id }) }; S.tab = 'stops'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons();
+}
+const mark = p => ({ 1: '★ ', '-1': '👎 ' })[L.favOf(places, p)?.like] ?? '';
+const useText = p => [p.uses.length && `Good: ${p.uses.map(u => L.USES[u][1].toLowerCase()).join(', ')}`, p.bad.length && `Bad: ${p.bad.map(u => L.USES[u][1].toLowerCase()).join(', ')}`].filter(Boolean).join('. ');
+const infoLines = i => !i ? '' : [i.address && esc(i.address), i.phone && `<a href="tel:${esc(i.phone.replace(/[^+\d]/g, ''))}">${esc(i.phone)}</a>`, i.website && `<a href="${esc(i.website)}" target="_blank" rel="noopener">Website</a>`, i.dogs && esc(i.dogs), i.fee && esc(i.fee)].filter(Boolean).join(' · ');
+function favInfo(p, mine) {
+  const f = L.favOf(places, p), x = p.fid && !mine && detours.get(p.id); if (!f) return '';
+  return `<p>${[useText(f) && `<b>${esc(useText(f))}</b>`, esc(f.note), infoLines(f.info)].filter(Boolean).join('<br>')}</p>${x ? `<p>${x.route ? `About ${span(Math.max(60, x.sec))} of extra driving` : `Roughly ${span(Math.max(60, guessDetour(p)))} of extra driving`}</p>` : ''}`;
+}
+function favRows(sched, row) {
+  const use = S.favUse ?? 'all', of = p => use === 'all' || p.uses.includes(use), ahead = S.favs.filter(p => p.d > sched.d0 && p.like >= 0 && of(p) && !favInTrip(p)), have = Object.keys(L.USES).filter(u => places.some(p => p.uses.includes(u))), here = S.gps ? [S.gps.lon, S.gps.lat] : P.pointAt(route(), sched.d0), far = p => P.haversine(here, [p.lon, p.lat]);
+  const rest = S.favAll ? places.filter(p => of(p) && !ahead.some(a => a.fid === p.id)).sort((a, b) => far(a) - far(b)) : []; favRows.ahead = ahead; favRows.rest = rest;
+  return (have.length > 1 ? `<div class="chips">${[['all', 'All'], ...have.map(u => [u, `${L.USES[u][0]} ${L.USES[u][1]}`])].map(([k, l]) => `<button data-use="${k}" aria-pressed="${use === k}">${l}</button>`).join('')}</div>` : '')
+    + (ahead.map((p, i) => { const t = sched.eta(p.d), h = hoursAt(p, t); return row(p, i, 'data-fav', `${miles(p.d - sched.d0)}<small>${clock(t, p.d)}</small>`, [esc(p.town), esc(useText(p)), `+${span(Math.max(60, detourSec(p)))} drive`, h.open === false ? `⚠️ ${h.text}` : p.uses.some(u => ['food', 'gas'].includes(u)) ? h.text : ''].filter(Boolean).join(' · ') + (p.note ? `<br>${esc(p.note.slice(0, 110))}` : '')); }).join('') || `<p class="dim">${places.length ? 'None of your favorites are ahead on this route.' : 'No favorites yet. Open any stop and tap ☆, or tap "Save this spot" in the menu.'}</p>`)
+    + (S.favAll ? `<h3>Everywhere else</h3>${rest.map((p, i) => row({ ...p, fid: p.id }, i, 'data-rest', miles(far(p)), [esc(p.town), esc(useText(p))].filter(Boolean).join(' · '))).join('') || '<p class="dim">No others.</p>'}` : places.length > ahead.length ? '<button class="wide" id="favAll">Show all my favorites</button>' : '');
+}
+function wireFavs(box) {
+  box.querySelectorAll('[data-use]').forEach(b => b.onclick = () => { S.favUse = b.dataset.use; renderTab(); });
+  box.querySelectorAll('[data-fav]').forEach(b => b.onclick = () => { const p = favRows.ahead[+b.dataset.fav]; openStop(p, L.usualMinutes(p.uses)); });
+  box.querySelectorAll('[data-rest]').forEach(b => b.onclick = () => { S.open = { fav: favRows.rest[+b.dataset.rest] }; renderTab(); });
+  const a = box.querySelector('#favAll'); if (a) a.onclick = () => { S.favAll = true; renderTab(); };
+}
+/** Known places by a saved pin, so a stop at a business gets the business and not a bare point. */
+const nearPin = f => { const seen = new Set(); return [...S.pois, ...S.food].map(p => ({ p, m: P.haversine([p.lon, p.lat], [f.lon, f.lat]) })).filter(x => x.m < 300 && !seen.has(x.p.name) && seen.add(x.p.name)).sort((a, b) => a.m - b.m).slice(0, 6).map(x => x.p); };
+async function attach(o, p) {
+  const f = o.fav; Object.assign(f, { name: p.name, src: p.id ?? null, osms: p.osms ?? (p.osm ? [p.osm] : []), kind: p.kind ?? 'place', major: !!p.major, lon: p.lon, lat: p.lat, town: p.town ?? f.town }); renderTab(); await lookUp(o);
+}
+/** Fill in address, phone, website and hours for a real business. */
+async function lookUp(o) {
+  const f = o.fav, osm = f.osms?.[0]; if (!osm || f.info || o.asked === osm) return; o.asked = osm;
+  try { const { place: b } = await api('/api/business', { osm }, 20e3); if (!b || S.open?.fav?.id !== f.id) return; const g = S.open.fav; g.info = b.info; g.town ||= b.town; if (b.info.hours) hoursOf[osm] = b.info.hours; if (places.some(x => x.id === g.id)) { const kept = places.find(x => x.id === g.id); if (kept.osms[0] === osm) keepPlace({ ...kept, info: b.info }); } if (!document.activeElement?.matches('#sheet input')) renderTab(); } catch { o.asked = null; }
+}
+function favForm(box, o) {
+  const f = o.fav = { ...o.fav, uses: [...o.fav.uses], bad: [...o.fav.bad] }, back = () => { S.open = o.back ?? null; if (!o.back) S.kind = 'fav'; document.activeElement?.blur(); renderTab(); }; const near = [...nearPin(f), ...(o.around ?? [])].filter((p, i, a) => a.findIndex(x => x.name === p.name) === i).slice(0, 10);
+  const tag = k => f.uses.includes(k) ? 'aria-pressed="true" class="good"' : f.bad.includes(k) ? 'aria-pressed="true" class="bad"' : 'aria-pressed="false"'; $('sheetTitle').textContent = o.isNew ? 'Rate or save' : 'Your place'; lookUp(o);
+  box.innerHTML = `<button class="wide" id="back">← Back</button><label class="f">Name<input id="pName" maxlength="80" value="${esc(f.name)}"></label>${infoLines(f.info) ? `<p>${infoLines(f.info)}</p>` : ''}
+    ${f.osms.length ? '' : `<h3>Is it one of these?</h3><div class="chips">${near.map((p, i) => `<button data-near="${i}">${esc(p.name)}</button>`).join('')}${o.around ? '' : '<button id="pAround">Look up businesses here</button>'}</div>${o.around && !near.length ? '<p class="dim">No businesses listed here.</p>' : ''}<p class="dim"><small>If not, keep it as a pin with your own name. Looking up sends this location to a public map service.</small></p>`}
+    <h3>Overall</h3><div class="chips"><button data-like="1" aria-pressed="${f.like === 1}">👍 I like it</button><button data-like="-1" aria-pressed="${f.like === -1}">👎 I don't</button></div>
+    <h3>Good or bad for</h3><div class="chips">${Object.entries(L.USES).map(([k, [i, l]]) => `<button data-u="${k}" ${tag(k)}>${i} ${l}</button>`).join('')}</div><p class="dim"><small>Tap once for good, again for bad, a third time to clear.</small></p>
+    <label class="f">Note<input id="pNote" maxlength="300" placeholder="What to remember about it" value="${esc(f.note)}"></label>
+    <label class="f"><input type="checkbox" id="pTell" ${f.tell ? 'checked' : ''}> Tell me when I'm coming up on it</label>
+    <button class="primary" id="pSave">Save</button><p class="dim"><small>${[esc(f.town), `${f.lat.toFixed(5)}, ${f.lon.toFixed(5)}`].filter(Boolean).join(' · ')} · <a href="https://www.google.com/maps/search/?api=1&query=${f.lat},${f.lon}" target="_blank" rel="noopener">Google Maps</a><br>Favorites are yours alone. Friends only see one if you add it to a trip, and overnight stops follow your friends setting.</small></p>
+    ${o.isNew ? '' : '<button class="wide" id="pDrop">Forget this place</button>'}`;
+  const q = s => box.querySelector(s); q('#back').onclick = back; q('#pName').oninput = e => { f.name = e.target.value; }; q('#pNote').oninput = e => { f.note = e.target.value; }; q('#pTell').onchange = e => { f.tell = e.target.checked; };
+  box.querySelectorAll('[data-u]').forEach(b => b.onclick = () => { const u = b.dataset.u, was = f.uses.includes(u) ? 'good' : f.bad.includes(u) ? 'bad' : ''; f.uses = f.uses.filter(x => x !== u); f.bad = f.bad.filter(x => x !== u); if (!was) f.uses.push(u); else if (was === 'good') f.bad.push(u); renderTab(); });
+  box.querySelectorAll('[data-like]').forEach(b => b.onclick = () => { const v = +b.dataset.like; f.like = f.like === v ? 0 : v; renderTab(); });
+  box.querySelectorAll('[data-near]').forEach(b => b.onclick = () => attach(o, near[+b.dataset.near]));
+  const ar = q('#pAround'); if (ar) ar.onclick = async () => { ar.textContent = 'Looking…'; try { o.around = (await api('/api/around', { lon: f.lon, lat: f.lat }, 12e3)).results; } catch { notice('Can\'t look that up right now.'); } if (S.open === o) renderTab(); };
+  q('#pSave').onclick = () => { if (!keepPlace(f)) return notice('That place couldn\'t be saved.'); notice(f.like < 0 ? 'Saved. It won\'t be suggested.' : 'Saved.'); back(); };
+  const d = q('#pDrop'); if (d) d.onclick = () => { if (!d.dataset.sure) { d.dataset.sure = 1; d.textContent = 'Tap again to remove it'; return; } dropPlace(f.id); notice('Removed.'); S.open = null; S.kind = 'fav'; renderTab(); };
+}
 function openFood(spot) {
   S.open = { spot, type: 'all', more: 8 }; S.tab = 'stops'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons();
   loadHours(spot.places.slice().sort((a, b) => a.off - b.off).slice(0, 100));
 }
 function foodList(box, o) {
-  const all = eats(o.spot), t = S.plan.sched.eta(o.spot.d), list = all.filter(p => o.type === 'all' || p.eat === o.type), has = k => all.some(p => p.eat === k);
+  const all = eats(o.spot), t = S.plan.sched.eta(o.spot.d), list = all.filter(p => o.type === 'all' || p.eat === o.type).sort((x, y) => L.rank(places, y) - L.rank(places, x)), has = k => all.some(p => p.eat === k);
   $('sheetTitle').textContent = `Food in ${o.spot.town || townAt(o.spot.d)}`;
   box.innerHTML = `<button class="wide" id="back">← All stops</button><p>${miles(o.spot.d - S.plan.sched.d0)} ahead · arrive ${clock(t, o.spot.d)}</p>
     <div class="chips">${[['all', 'All'], ['fast_food', 'Fast food'], ['restaurant', 'Sit-down'], ['cafe', 'Coffee']].filter(([k]) => k === 'all' || has(k)).map(([k, l]) => `<button data-type="${k}" aria-pressed="${o.type === k}">${l}</button>`).join('')}</div>`
-    + (list.slice(0, o.more).map((p, i) => `<button class="row" data-eat="${i}"><span class="grow"><b>${esc(p.name)}</b><small>${[{ fast_food: 'Fast food', restaurant: 'Sit-down', cafe: 'Coffee' }[p.eat], p.off > 500 ? `${(p.off / MI).toFixed(1)} mi off the road` : 'by the road', esc(hoursAt(p, t).text)].join(' · ')}</small></span></button>`).join('') || '<p class="dim">Nothing here looks open when you arrive.</p>')
+    + (list.slice(0, o.more).map((p, i) => `<button class="row" data-eat="${i}"><span class="grow"><b>${mark(p)}${esc(p.name)}</b><small>${[{ fast_food: 'Fast food', restaurant: 'Sit-down', cafe: 'Coffee' }[p.eat], p.off > 500 ? `${(p.off / MI).toFixed(1)} mi off the road` : 'by the road', esc(hoursAt(p, t).text)].join(' · ')}</small></span></button>`).join('') || '<p class="dim">Nothing here looks open when you arrive.</p>')
     + (list.length > o.more ? `<button class="wide" id="more">Show ${Math.min(12, list.length - o.more)} more</button>` : '')
     + '<p class="dim"><small>Places listed as closed when you arrive are left out. If hours aren\'t listed, it goes by usual mealtimes, so call ahead.</small></p>';
   box.querySelector('#back').onclick = () => { S.open = null; renderTab(); };
@@ -1439,7 +1547,7 @@ function foodList(box, o) {
 }
 function openStop(p, min, back) {
   const have = S.trip.stops.find(s => s === p || (p.id && s.id === p.id && !s.done));
-  if (p.kind === 'sight') { p = S.sights.find(x => x.id === p.id) ?? p; loadDetour(p); about([p]); }
+  if (p.kind === 'sight') { p = S.sights.find(x => x.id === p.id) ?? p; loadDetour(p); about([p]); } else if (p.fid && !have) loadDetour(p);
   S.open = { p: have ?? p, min: have ? Math.round(have.sec / 60) : min ?? (p.kind === 'rest' ? 15 : p.min ?? 20), back };
   S.tab = 'stops'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons();
 }
@@ -1465,7 +1573,7 @@ function stopDetail(box, o) {
   const change = o.min === 0 ? '' : exact.unknown > none.unknown + 0.5 ? 'Part of the later drive would fall beyond the forecast.' : exact.sum < none.sum * 0.85 ? 'Better weather than driving straight through.' : exact.sum > none.sum * 1.15 ? 'Worse weather than driving straight through.' : 'About the same weather as driving straight through.';
   $('sheetTitle').textContent = p.name;
   box.innerHTML = `<button class="wide" id="back">← ${o.back ? 'More places here' : 'All stops'}</button>
-    <p>${esc(p.town ?? townAt(p.d))} · ${miles(p.d - S.plan.sched.d0)} ahead · arrive ${clock(arrive, p.d)}${here ? `<br>${here.icon} ${esc(here.label)}, ${tempF(here.temp)} when you get there` : ''}${p.noToilets ? '<br>Parking only, no restrooms listed' : ''}${hoursAt(p, arrive).text ? `<br>${esc(hoursAt(p, arrive).text.replace(/^./, c => c.toUpperCase()))}` : ''}${p.unsure ? '<br>May be on the other side of the highway; check the signs' : ''}</p>${p.kind === 'sight' ? sightInfo(p, o.min) : ''}${mine && p.night ? `<label class="f">Leave in the morning at<select id="wake"><option value="">Set length instead</option>${[...Array(24)].map((_, h) => `<option value="${h}" ${h === p.wake ? 'selected' : ''}>${hourName(h)}</option>`).join('')}</select></label>` : ''}
+    <p>${esc(p.town ?? townAt(p.d))} · ${miles(p.d - S.plan.sched.d0)} ahead · arrive ${clock(arrive, p.d)}${here ? `<br>${here.icon} ${esc(here.label)}, ${tempF(here.temp)} when you get there` : ''}${p.noToilets ? '<br>Parking only, no restrooms listed' : ''}${hoursAt(p, arrive).text ? `<br>${esc(hoursAt(p, arrive).text.replace(/^./, c => c.toUpperCase()))}` : ''}${p.unsure ? '<br>May be on the other side of the highway; check the signs' : ''}</p>${p.kind === 'sight' ? sightInfo(p, o.min) : favInfo(p, mine)}<button class="wide" id="star">${{ 1: '★ You like this. Change or add notes', '-1': '👎 You don\'t like this. Change it', 0: '📝 You have notes on this' }[L.favOf(places, p)?.like] ?? '☆ Rate or save this place'}</button>${mine && p.night ? `<label class="f">Leave in the morning at<select id="wake"><option value="">Set length instead</option>${[...Array(24)].map((_, h) => `<option value="${h}" ${h === p.wake ? 'selected' : ''}>${hourName(h)}</option>`).join('')}</select></label>` : ''}
     <div class="dwell"><button id="less" aria-label="Shorter stay">−</button><b aria-live="polite">${o.min ? span(o.min * 60) : 'No stop'}</b><button id="longer" aria-label="Longer stay">+</button></div>
     <div class="chips">${(p.kind === 'sight' ? [10, 20, 30, 60, 90] : p.kind === 'food' ? [20, 30, 45, 60, 90] : [15, 30, 60, 180, 240, 360]).map(m => `<button data-m="${m}" aria-pressed="${m === o.min}">${span(m * 60)}</button>`).join('')}</div>
     <h3>What that does to the rest of the drive</h3>
@@ -1486,13 +1594,14 @@ function stopDetail(box, o) {
   box.querySelector('#longer').onclick = () => set(o.min + step);
   box.querySelector('#back').onclick = () => { S.open = o.back ?? null; renderTab(); };
   const wk = box.querySelector('#wake'); if (wk) wk.onchange = () => { if (wk.value === '') delete p.wake; else p.wake = +wk.value; wk.blur(); saveTrip(); compute(); renderTab(); };
+  box.querySelector('#star').onclick = () => { S.open = { fav: L.favOf(places, p) ?? newPlace(p), isNew: !L.favOf(places, p), back: o }; renderTab(); };
   const add = box.querySelector('#add'), rm = box.querySelector('#remove');
   if (add) add.onclick = () => { addStop(p, o.min); S.open = null; applyStops(); };
   if (rm) rm.onclick = () => { S.trip.stops = S.trip.stops.filter(s => s !== p); S.open = null; applyStops(); };
 }
 function addStop(p, min, why) {
   if (String(p.id).startsWith('tip-')) tipStatus(+p.id.slice(4), 'added');
-  S.trip.stops.push({ id: p.id, osms: p.osms, major: p.major, kind: p.kind, name: p.name, town: p.town, lon: p.lon, lat: p.lat, d: p.d, sec: min * 60, on: true, why, ...(p.kind === 'sight' && { checked: true, type: p.type, label: p.label, score: p.score, text: p.text, min: p.min, ao: p.ao, wiki: p.wiki, site: p.site, off: p.off }) });
+  S.trip.stops.push({ id: p.id, osms: p.osms, major: p.major, kind: p.kind, name: p.name, town: p.town, lon: p.lon, lat: p.lat, d: p.d, sec: min * 60, on: true, why, ...(p.fid && { fid: p.fid, uses: p.uses }), ...(p.uses?.includes('camp') && { camp: true }), ...(p.kind === 'sight' && { checked: true, type: p.type, label: p.label, score: p.score, text: p.text, min: p.min, ao: p.ao, wiki: p.wiki, site: p.site, off: p.off }) });
   S.trip.stops.sort((a, b) => a.d - b.d);
 }
 /** Route from where you are (or the start) through the stops that are switched on. */

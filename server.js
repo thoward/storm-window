@@ -11,6 +11,7 @@ import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { compactRoute, joinRoutes, viaLabel, cells, townNear, findTowns, JUNCTIONS } from './lib/geo.js';
 import { EVENTS, laneNote, parseEvents } from './lib/work.js';
+import { business, cleanPlace } from './lib/places.js';
 import { bearing, haversine, pointAt, project, samplePoints, schedule } from './lib/plan.js';
 import { sameDay, timeline } from './lib/days.js';
 import { parseReport } from './lib/wydot.js';
@@ -710,7 +711,7 @@ async function apiLimits(b) {
 // ---- http ----
 const TRIP = path.join(DATA, 'trip.json');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm' };
-const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/lib/days.js': 'lib/days.js', '/lib/fuel.js': 'lib/fuel.js', '/lib/read.js': 'lib/read.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
+const STATIC = { '/lib/plan.js': 'lib/plan.js', '/lib/outlook.js': 'lib/outlook.js', '/lib/days.js': 'lib/days.js', '/lib/fuel.js': 'lib/fuel.js', '/lib/places.js': 'lib/places.js', '/lib/read.js': 'lib/read.js', '/vendor/maplibre-gl.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs', '/vendor/maplibre-gl-shared.mjs': 'node_modules/maplibre-gl/dist/maplibre-gl-shared.mjs', '/vendor/maplibre-gl.css': 'node_modules/maplibre-gl/dist/maplibre-gl.css' };
 // ---- saved trips, and which day to go ----
 const SAVED = path.join(DATA, 'saved.json'), saved = { trips: [], recent: [], ...JSON.parse(await readFile(SAVED, 'utf8').catch(() => '{}')) };
 const savedList = () => { saved.recent = tidyRecent(saved.recent, saved.trips, null, now()); const brief = ({ id, name, at, trip }) => ({ id, name, at, from: trip.from?.name, to: trip.to.name, dist: trip.route.dist, dur: trip.route.dur, stops: trip.stops.filter(s => s.on).length }); return { trips: saved.trips.map(brief), recent: saved.recent.map(brief) }; };
@@ -731,6 +732,31 @@ async function apiSaved(b) {
   } else if (b.do === 'rename') { const x = findSaved(b.id); if (x && label(b.name)) x.name = label(b.name); }
   else if (b.do === 'drop') { saved.trips = saved.trips.filter(x => x.id !== b.id); saved.recent = saved.recent.filter(x => x.id !== b.id); }
   await writeAtomic(SAVED, JSON.stringify(saved)); return { ...savedList(), id };
+}
+// ---- favorite places. Removed ones stay as marks, so a second backend can't bring them back. ----
+const PLACES = path.join(DATA, 'places.json'), places = { list: [], ...JSON.parse(await readFile(PLACES, 'utf8').catch(() => '{}')) };
+const placeView = () => ({ list: places.list.filter(p => !p.deleted) });
+async function apiPlaces(b) {
+  const i = places.list.findIndex(p => p.id === (b.place?.id ?? b.id));
+  if (b.do === 'save') { const p = cleanPlace(b.place); if (!p) throw new HttpError(400, 'That place can\'t be saved'); p.changed = now(); if (i < 0) { if (places.list.length >= 5000) throw new HttpError(400, 'Too many places'); places.list.push(p); } else places.list[i] = { ...p, added: places.list[i].added ?? p.added }; }
+  else if (b.do === 'drop') { if (i >= 0) places.list[i] = { id: places.list[i].id, deleted: true, changed: now() }; }
+  else throw new HttpError(400, 'Bad request');
+  await writeAtomic(PLACES, JSON.stringify(places)); return placeView();
+}
+/** One business's own details, looked up by its map id. */
+const bizCache = new Map();
+async function apiBusiness(b) {
+  if (!/^[NWR]\d{1,14}$/.test(b.osm ?? '')) throw new HttpError(400, 'Bad id');
+  if (!bizCache.has(b.osm)) {
+    const run = hoursTail.then(async () => { const j = await (await get('https://nominatim.openstreetmap.org/lookup?' + new URLSearchParams({ format: 'jsonv2', extratags: '1', addressdetails: '1', osm_ids: b.osm }), { timeout: 12000 })).json(); await sleep(1100); return j[0] ? business(j[0]) : null; });
+    hoursTail = run.catch(() => {}); bizCache.set(b.osm, await run); if (bizCache.size > 500) bizCache.delete(bizCache.keys().next().value);
+  }
+  return { place: bizCache.get(b.osm) };
+}
+/** Businesses within a short walk of a point. Only when asked: it tells an outside map service where the point is. */
+async function apiAround(b) {
+  const at = place(b), j = await (await get('https://photon.komoot.io/reverse?' + new URLSearchParams({ lon: at.lon, lat: at.lat, radius: '0.3', limit: '12', lang: 'en' }), { timeout: 8000 })).json();
+  return { results: j.features.filter(f => f.properties.name && (['amenity', 'shop', 'tourism', 'leisure', 'historic'].includes(f.properties.osm_key) || ['rest_area', 'services'].includes(f.properties.osm_value))).map(f => ({ name: f.properties.name, osm: f.properties.osm_type + f.properties.osm_id, type: f.properties.osm_value, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] })).slice(0, 8) };
 }
 // ---- the days of a trip. Today's route lives in trip.json, where the phone drives from; the others wait here. ----
 const DAYS = path.join(DATA, 'days.json'), days = { name: '', cur: 0, list: [], ...JSON.parse(await readFile(DAYS, 'utf8').catch(() => '{}')) }; let drive = { t: 0, arrive: null, pace: 1 }, plotted = null;
@@ -838,6 +864,9 @@ async function handle(req, url) {
     case '/api/here': { const b = await body(req); book.here(b); if (b.nav) drive = { t: now(), arrive: Number.isFinite(b.arrive) ? b.arrive : null, pace: b.pace >= 0.5 && b.pace <= 2 ? b.pace : 1 }; return shareView(); }
     case '/api/days': return apiDays(await body(req));
     case '/api/saved': return apiSaved(await body(req));
+    case '/api/places': return apiPlaces(await body(req));
+    case '/api/business': return apiBusiness(await body(req));
+    case '/api/around': return apiAround(await body(req));
     case '/api/outlook': return apiOutlook(await body(req));
     case '/api/fuel': return apiFuel(await body(req));
     case '/api/track': return apiTrack(await body(req));
@@ -854,6 +883,7 @@ async function handle(req, url) {
     case '/api/roads511': return apiRoads511(url.searchParams);
     case '/api/shares': return shareView();
     case '/api/saved': return savedList();
+    case '/api/places': return placeView();
     case '/api/days': return dayView();
     case '/api/fuel': return fuel;
     case '/api/keys': return Object.fromEntries(Object.keys(await readKeys()).map(k => [k, true]));
