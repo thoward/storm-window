@@ -1,8 +1,5 @@
 {
  "about": "Short stories written for listening. Each was written from the sources listed with it. Rewrite in place when facts change, and update `checked`.",
- "quiet": [
-  {"name": "Cabbage Hill", "from": [-118.52, 45.602], "to": [-118.665, 45.655]}
- ],
  "stories": [
   {"id": "three-island", "at": [-115.318, 42.945], "place": "Glenns Ferry, Idaho", "title": "The Crossing at Three Islands", "checked": "2026-12",
    "text": ["Just south of the highway is Three Island Crossing, one of the most feared river crossings on the Oregon Trail.", "Here the Snake River splits around a few small islands, and wagon trains used them as stepping stones. Getting across meant a shorter route on the far side. Getting it wrong could cost you your wagon, your animals, or your life.", "In 1869 a man named Gus Glenn built a ferry about two miles upstream. It could carry two wagons at a time, and it cut nearly twenty miles off the trip. The town that grew up beside it still has his name."],

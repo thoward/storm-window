@@ -2222,18 +2222,17 @@ function watchLands() {
   }
 }
 // ---- stories: told near the places they're about, only when turned on ----
-const tales = { id: null, data: null, list: [], zones: [], quiet: 0, last: 0, offer: null, passed: new Set(), told: new Set(JSON.parse(localStorage.getItem('talesTold') ?? '[]')) };
+const tales = { id: null, data: null, list: [], quiet: 0, last: 0, offer: null, passed: new Set(), told: new Set(JSON.parse(localStorage.getItem('talesTold') ?? '[]')) };
 async function placeTales() {
   const r = route(); if (!r || tales.id === r.id) return; tales.id = r.id;
-  try { tales.data ??= await (await fetch('/stories.json')).json(); if (route() === r) { tales.list = T.onRoute(r, tales.data.stories); tales.zones = T.quietOn(r, tales.data.quiet); } }
+  try { tales.data ??= await (await fetch('/stories.json')).json(); if (route() === r) tales.list = T.onRoute(r, tales.data.stories); }
   catch (e) { tales.id = null; console.warn('stories', e.message); }
 }
 /** Starts one when its place is near and nothing else needs your ears. */
 function watchTales() {
-  if (reading?.tale && tales.zones.some(z => S.d >= z.a && S.d < z.b)) return stopReading();
-  if (!S.set.stories || S.trip.paused || reading || waiting.length || window.speechSynthesis?.speaking || now() < tales.quiet || now() - tales.last < 60 || (S.gps?.speed ?? 0) < 8) return;
+  if (!S.set.stories || S.trip.paused || reading || waiting.length || window.speechSynthesis?.speaking || now() < tales.quiet || Date.now() - spokenAt < 12e3 || now() - tales.last < 60 || (S.gps?.speed ?? 0) < 8) return;
   const step = nextStep(); if (step && step.d - S.d < S.gps.speed * 45) return;
-  const x = T.pick(tales.list, tales.zones, S.d, new Set([...tales.told, ...tales.passed]), S.gps.speed); if (!x) return;
+  const x = T.pick(tales.list, S.d, new Set([...tales.told, ...tales.passed])); if (!x) return;
   if (talksFirst()) return tellTale(x.s); tales.passed.add(x.s.id); tales.last = now(); taleCard(x.s, false, false, true); tales.offer = setTimeout(() => taleCard(null), 90e3); // shown once; still in the list if it's ignored
 }
 function tellTale(s, extra = false) {
