@@ -18,7 +18,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -984,6 +984,7 @@ const TABS = {
       <label class="f">Speed limit changes<select data-s="limitCalls">${[[1, 'Announce big changes'], [2, 'Only when it drops'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.limitCalls ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Animal alerts<select data-s="game">${[[1, 'At the worst places and times'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">State lines and welcomes<select data-s="borders">${[[1, 'Announce and celebrate'], [2, 'Also big cities and reservations'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.borders ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">New passport stamps<select data-s="stampFun">${[[1, 'Star and coin sound'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.stampFun ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">“Where am I?” in the menu<select data-s="whereAmI">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.whereAmI ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Public land on the map<select data-s="landMap">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.landMap ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Speeding chime<select data-s="chime">${[[0, 'Off'], [5, '5 mph over'], [10, '10 mph over'], [15, '15 mph over']].map(([v, l]) => `<option value="${v}" ${v === S.set.chime ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1166,8 +1167,24 @@ function dropCrumb(g) {
 }
 setInterval(async () => {
   if (!crumbs.length) return; const sent = crumbs.slice(), end = sent.at(-1);
-  try { await api('/api/track', { points: sent }, 12e3); crumbs = crumbs.slice(crumbs.indexOf(end) + 1); localStorage.setItem('crumbs', JSON.stringify(crumbs)); } catch {}
+  try { const got = await api('/api/track', { points: sent }, 12e3); if (got.stamps?.length) { newStamps.push(...got.stamps); S.pass = null; } crumbs = crumbs.slice(crumbs.indexOf(end) + 1); localStorage.setItem('crumbs', JSON.stringify(crumbs)); } catch {}
 }, 60e3);
+/** A first-ever stamp: a star and a coin sound, once the road is quiet and any welcome has gone. */
+const newStamps = [];
+setInterval(() => {
+  if (!newStamps.length || document.hidden) return; if (!S.set.stampFun) return void (newStamps.length = 0);
+  const step = S.nav && nextStep(), v = S.gps?.speed ?? 0; if (step && v > 3 && step.d - S.d < v * 15 || document.querySelector('.welcome, .newstamp') || waiting.length || window.speechSynthesis?.speaking) return;
+  const l = newStamps.splice(0), e = document.createElement('div'); e.className = 'newstamp'; e.setAttribute('role', 'status');
+  e.innerHTML = `<span class="star">⭐</span><span><small>New stamp${l.length > 1 ? 's' : ''}!</small><b>${l.slice(0, 3).map(x => `${x.icon} ${esc(x.n)}`).join('<br>')}${l.length > 3 ? `<br>and ${l.length - 3} more` : ''}</b></span>`;
+  document.body.append(e); setTimeout(() => e.remove(), 5000); if (S.set.voice) coin();
+}, 1000);
+function coin() {
+  if (!audio || audio.state !== 'running') return; soundAt = now();
+  [[1318.5, 0, 0.12], [1760, 0.09, 0.55], [2637, 0.13, 0.4]].forEach(([hz, at, len], i) => {
+    const t = audio.currentTime + at, o = audio.createOscillator(), g = audio.createGain(); o.type = 'triangle'; o.frequency.value = hz; o.connect(g).connect(audio.destination);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(i === 2 ? 0.07 : 0.2, t + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t + len); o.start(t); o.stop(t + len + 0.05);
+  });
+}
 // ---- fuel log ----
 let fuelQ = JSON.parse(localStorage.getItem('fuelQ') ?? '[]');
 const keepQ = () => localStorage.setItem('fuelQ', JSON.stringify(fuelQ)), newFill = () => ({ id: Math.random().toString(36).slice(2, 12), full: true, photos: [] });

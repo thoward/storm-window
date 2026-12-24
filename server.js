@@ -857,7 +857,7 @@ async function passBook() {
   const old = (await readFile(TRACK, 'utf8').catch(() => '')).trim().split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }), trail = (JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')).been?.trail ?? []).map(([lon, lat, t]) => ({ lon, lat, t }));
   if (stampBook) return stampBook; stampBook = b; const from = b.upto; Passport.record(b, [...old, ...trail].filter(p => p?.t > from).sort((x, y) => x.t - y.t), marks); if (b.upto !== from) await writeAtomic(PASSPORT, JSON.stringify(b)); return b;
 }
-async function stampPoints(points) { const b = await passBook(); Passport.record(b, points, marks); await writeAtomic(PASSPORT, JSON.stringify(b)); }
+async function stampPoints(points) { const b = await passBook(); const fresh = Passport.record(b, points, marks); await writeAtomic(PASSPORT, JSON.stringify(b)); return Passport.firsts(b, fresh); }
 async function passport() {
   const b = await passBook(), first = days.list[0], began = first?.left ?? first?.done?.start ?? null, live = await liveTrip(), day = days.list[days.cur];
   if (began && !b.begun?.includes(first.id)) { Passport.begin(b, first.trip.route.coords[0], began, marks); (b.begun ??= []).push(first.id); await writeAtomic(PASSPORT, JSON.stringify(b)); }
@@ -873,7 +873,8 @@ const TRACK = path.join(DATA, 'track.jsonl'); let trackEnd = JSON.parse((await r
 function apiTrack(b) {
   const run = trackTail.then(async () => {
     const fresh = (Array.isArray(b.points) ? b.points : []).slice(0, 5000).map(cleanPoint).filter(p => p && p.t < now() + 600).sort((x, y) => x.t - y.t).filter(p => p.t > trackEnd);
-    if (fresh.length) { await mkdir(DATA, { recursive: true }); await appendFile(TRACK, fresh.map(p => JSON.stringify(p) + '\n').join('')); trackEnd = fresh.at(-1).t; await stampPoints(fresh).catch(e => console.warn('passport', e.message)); } return { ok: true, added: fresh.length };
+    let stamps = []; if (fresh.length) { await mkdir(DATA, { recursive: true }); await passBook().catch(() => {}); // caught up first, so only these points can earn a new stamp
+      await appendFile(TRACK, fresh.map(p => JSON.stringify(p) + '\n').join('')); trackEnd = fresh.at(-1).t; stamps = await stampPoints(fresh).catch(e => { console.warn('passport', e.message); return []; }); } return { ok: true, added: fresh.length, stamps };
   }); trackTail = run.catch(() => {}); return run;
 }
 async function apiPhoto(req, q) {
