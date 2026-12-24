@@ -13,7 +13,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -84,7 +84,32 @@ let spoken = '';
 function say(text) {
   spoken = text; console.log('[voice]', text);
   if (!S.set.voice || !window.speechSynthesis) return;
-  const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; speechSynthesis.speak(u);
+  waiting.push(text); if (waiting.length === 1) soundLead(speakWaiting);
+}
+const waiting = []; // said during the quiet lead-in, in order
+function speakWaiting() {
+  for (const text of waiting.splice(0)) {
+    const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.onstart = () => hiss(60); u.onend = u.onerror = () => { soundAt = now(); if (!speechSynthesis.pending) hiss(1.5); };
+    speechSynthesis.speak(u);
+  }
+}
+const hush = () => { waiting.length = 0; speechSynthesis?.cancel(); };
+/** Car Bluetooth drops the first moment of sound after a silence. Play a hiss too faint to hear first, so the words arrive whole. */
+let soundAt = 0, hissing = null;
+function hiss(secs) {
+  if (!audio || audio.state !== 'running') return null;
+  const n = audio.createBufferSource(), g = audio.createGain(), b = audio.createBuffer(1, audio.sampleRate, audio.sampleRate), x = b.getChannelData(0);
+  for (let i = 0; i < x.length; i++) x[i] = Math.random() * 2 - 1;
+  n.buffer = b; n.loop = true; g.gain.value = 0.001; n.connect(g).connect(audio.destination); n.start(); n.stop(audio.currentTime + secs);
+  const old = hissing; hissing = n; if (old) try { old.stop(audio.currentTime + 0.05); } catch {}
+  return n;
+}
+function soundLead(then) {
+  const ms = +S.set.lead; if (!ms || window.speechSynthesis?.speaking || now() - soundAt < 1) return then();
+  let done = false; const go = () => { if (!done) { done = true; clearTimeout(timer); then(); } }, timer = setTimeout(go, ms + 60);
+  unlockAudio(); hiss(ms / 1000 + 4);
+  // A page in the background has slow timers, but sound keeps time.
+  if (audio?.state === 'running') { const c = audio.createConstantSource(); c.offset.value = 0; c.connect(audio.destination); c.onended = go; c.start(); c.stop(audio.currentTime + ms / 1000); }
 }
 
 // ---- the plan: recomputed often, needs no network ----
@@ -584,7 +609,7 @@ function renderMenu() {
   $('menu').querySelectorAll('[data-m]').forEach(x => x.onclick = () => {
     const m = x.dataset.m;
     if (m === 'radar') { S.set.radar = !S.set.radar; saveSettings(); showRadar(); return showMenu(true); }
-    if (m === 'voice') { S.set.voice = !S.set.voice; if (!S.set.voice) speechSynthesis?.cancel(); saveSettings(); return showMenu(true); }
+    if (m === 'voice') { S.set.voice = !S.set.voice; if (!S.set.voice) hush(); saveSettings(); return showMenu(true); }
     showMenu(false);
     if (m === 'sights') { S.kind = 'sight'; S.more = 8; openTab('stops'); $('sheetBody').querySelector('[data-kind=sight]')?.closest('.chips').previousElementSibling.scrollIntoView(); } else if (m === 'pause') pause(!S.trip.paused); else if (m === 'end') endNav(); else if (TITLES[m]) openTab(m); else quick(m);
   });
@@ -864,6 +889,8 @@ const TABS = {
     box.innerHTML = `
       <label class="f">Miles on a full tank<select data-s="tank">${[150, 180, 200, 215, 230, 260, 300, 350, 400].map(v => `<option ${v === S.set.tank ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="f">Speeding chime<select data-s="chime">${[[0, 'Off'], [5, '5 mph over'], [10, '10 mph over'], [15, '15 mph over']].map(([v, l]) => `<option value="${v}" ${v === S.set.chime ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Quiet lead-in for Bluetooth<select data-s="lead">${[[0, 'Off'], [500, '0.5 seconds'], [800, '0.8 seconds'], [1200, '1.2 seconds'], [1800, '1.8 seconds'], [2500, '2.5 seconds']].map(([v, l]) => `<option value="${v}" ${v === +S.set.lead ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <p class="dim"><small>If your car cuts off the first word, make this longer.</small></p><button class="wide" id="tryVoice">Test the voice</button>
       <label class="f">Roads<select data-s="freeways">${[[0, 'Fastest'], [1, 'Prefer freeways']].map(([v, l]) => `<option value="${v}" ${v === +S.set.freeways ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Pace<select data-s="pace">${[...new Set([0.92, 1, 1.1, 1.2, +S.set.pace.toFixed(2)])].sort().map(v => `<option value="${v}" ${v === +S.set.pace.toFixed(2) ? 'selected' : ''}>${v < 0.96 ? 'Fast' : v <= 1.04 ? 'Typical' : v <= 1.12 ? 'Relaxed' : 'Slow'} (${v})</option>`).join('')}</select></label>
       <p class="dim"><small>Pace adjusts itself to how you drive.</small></p>
@@ -885,6 +912,7 @@ const TABS = {
       try { await api('/api/key', { state: st, key }, 30e3); i.value = ''; e.textContent = 'Connected.'; loadReport(true); } catch (x) { e.textContent = `${x.message}`; }
     });
     box.querySelector('#about').onclick = () => openTab('about');
+    $('tryVoice').onclick = () => { if (!S.set.voice) return notice('Voice is off. Turn it on in the menu.'); say('Alpha, bravo, charlie. If you heard alpha, the lead-in is long enough.'); };
     box.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const k = i.dataset.s; S.set[k] = i.type === 'checkbox' ? i.checked : k === 'theme' ? i.value : +i.value; saveSettings(); applyTheme(); if (k === 'sights' && S.set.sights) loadSights(); compute(); });
     const poll = async () => {
       const o = await api('/api/offline').catch(() => null), p = $('saveState'); if (!p || !o || o.state === 'idle') return;
@@ -1274,7 +1302,7 @@ function floatUp(t) { if (matchMedia('(prefers-reduced-motion: reduce)').matches
 setInterval(() => {
   if (S.share && S.plan) wakeTips();
   if (!msgQueue.length && !comings.length || tipBusy || document.hidden) return; const step = S.nav && nextStep(), v = S.gps?.speed ?? 0;
-  if (step && v > 3 && step.d - S.d < v * 40 || !$('notice').hidden || window.speechSynthesis?.speaking) return;
+  if (step && v > 3 && step.d - S.d < v * 40 || !$('notice').hidden || waiting.length || window.speechSynthesis?.speaking) return;
   if (comings.length) { const on = comings[0].on, l = [...new Set(comings.filter(c => c.on === on).map(c => c.who))]; comings.splice(0, comings.length, ...comings.filter(c => c.on !== on)); return notice(on ? `👀 ${names(l)} ${l.length > 1 ? 'are' : 'is'} watching` : `${names(l)} stopped watching`, 4); }
   if (msgQueue[0].tip && !S.plan) return; const reading = S.tab === 'share' && S.shareView !== 'links', typing = reading && document.activeElement?.id === 'sayText'; if (typing && msgQueue[0].tip) return;
   const m = msgQueue.shift();
@@ -1653,7 +1681,10 @@ function unlockAudio() {
 // Browsers allow sound only after a touch, so any touch will do.
 addEventListener('pointerdown', unlockAudio);
 function chime() {
-  console.log('[chime]'); unlockAudio(); if (!audio) return;
+  console.log('[chime]'); unlockAudio(); if (audio) soundLead(ding);
+}
+function ding() {
+  soundAt = now();
   [[880, 0], [1174.7, 0.16]].forEach(([hz, at]) => {
     const t = audio.currentTime + at, o = audio.createOscillator(), g = audio.createGain();
     o.type = 'sine'; o.frequency.value = hz; o.connect(g).connect(audio.destination);
@@ -1838,7 +1869,7 @@ function trackStops(g) {
 }
 /** Pause: leave me alone while I wander off. The map still follows; no directions, no rerouting. */
 function pause(on) {
-  S.trip.paused = on ? { at: now(), off: false, back: 0 } : null; speechSynthesis?.cancel(); saveTrip();
+  S.trip.paused = on ? { at: now(), off: false, back: 0 } : null; hush(); saveTrip();
   if (!on) { said.clear(); match(true); if (offCount) { onRoute = false; lastReroute = 0; if (S.gps?.speed > 4) reroute(); } refresh(true); }
   compute();
 }
