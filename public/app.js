@@ -1221,7 +1221,7 @@ async function loadFuel() {
 setInterval(() => { if (fuelQ.length) loadFuel(); }, 60e3);
 /** What the odometer should say now, from the last logged reading plus the miles driven since. */
 const expectOdo = () => { const e = S.fuel?.list.filter(x => x.odo && x.gps).sort((a, b) => b.t - a.t)[0], m = e && used.odoM - e.gps.m; return e && m >= 0 ? Math.round(e.odo + m / MI) : null; };
-// The phone reads photos too, with the same reader any host can use. It loads only when the laptop found nothing, since a phone short on memory closes the page, and lets go of its memory after a while.
+// The phone reads photos too, with the same reader any host can use. It loads only when the laptop couldn't get every number, since a phone short on memory closes the page, and lets go of its memory after a while.
 let reader = null, readerIdle = null, readerId = 0; const reads = new Map();
 function onPhone(im, kind) {
   clearTimeout(readerIdle); readerIdle = setTimeout(() => { reader?.terminate(); reader = null; for (const f of reads.values()) f({ error: 'closed' }); reads.clear(); }, 180e3);
@@ -1236,12 +1236,34 @@ function savedFill(away = false) { try { const x = JSON.parse(localStorage.getIt
 async function shoot(f, kind) {
   keepDraft(); const e = document.createElement('div'); e.className = 'shoot'; let cam = null, done = false;
   const old = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.setAttribute('capture', 'environment'); i.onchange = () => i.files[0] && snap(f, kind, i.files[0]); keepDraft(true); i.click(); }, close = () => { done = true; cam?.getTracks().forEach(t => t.stop()); e.remove(); removeEventListener('pagehide', close); };
-  e.innerHTML = `<video playsinline muted autoplay></video><p>${kind === 'odo' ? 'Fill the frame with the odometer' : 'Get the gallons, price and total in the frame'}</p><div><button type="button" data-a="x">Cancel</button><button type="button" data-a="go" aria-label="Take the photo" disabled></button><button type="button" data-a="old">Camera app</button></div>`; document.body.append(e); addEventListener('pagehide', close);
-  const v = e.querySelector('video'), go = e.querySelector('[data-a=go]'); e.querySelector('[data-a=x]').onclick = close; e.querySelector('[data-a=old]').onclick = () => { close(); old(); };
-  v.onloadeddata = () => { go.disabled = false; };
-  go.onclick = async () => { go.disabled = true; const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); close(); if (b) snap(f, kind, new File([b], `${kind}.jpg`, { type: 'image/jpeg' })); else notice('That photo didn\'t work. Try again.'); };
-  try { cam = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }); if (done) return cam.getTracks().forEach(t => t.stop()); v.srcObject = cam; v.play().catch(() => {}); }
-  catch (x) { if (done) return; e.querySelector('p').textContent = x.name === 'NotAllowedError' ? 'The camera is blocked for this page. Allow it in the browser\'s site settings, or use the camera app.' : 'Can\'t open the camera here. Use the camera app instead.'; }
+  e.innerHTML = `<div class="view"><video playsinline muted autoplay></video><img alt="Your photo" hidden></div><p>${kind === 'odo' ? 'Get the whole odometer number in the frame' : 'Get the dollars and gallons in the frame'}</p>
+    <div class="zoom" role="group" aria-label="Zoom">${[1, 2, 3, 5].map(z => `<button type="button" data-z="${z}">${z}×</button>`).join('')}<button type="button" data-a="light" aria-pressed="false" hidden>🔦</button></div>
+    <div class="take"><button type="button" data-a="x">Cancel</button><button type="button" data-a="go" aria-label="Take the photo" disabled></button><button type="button" data-a="old">Camera app</button></div><div class="keep" hidden><button type="button" data-a="again">Retake</button><button type="button" data-a="use">Use photo</button></div>`;
+  document.body.append(e); addEventListener('pagehide', close);
+  const q = a => e.querySelector(`[data-a=${a}]`), v = e.querySelector('video'), still = e.querySelector('img'), go = q('go'), review = on => { still.hidden = !on; v.hidden = on; e.querySelector('.take').hidden = e.querySelector('.zoom').hidden = on; e.querySelector('.keep').hidden = !on; };
+  // The camera's own zoom where the phone offers it, and a crop of the picture for the rest. What's on screen is what gets saved.
+  let track = null, caps = {}, zoom = 1, crop = 1, busy = false, want = null, shot = null, url = null;
+  async function setZoom(z) {
+    zoom = clamp(z, 1, 8); e.querySelectorAll('[data-z]').forEach(b => b.setAttribute('aria-pressed', Math.abs(+b.dataset.z - zoom) < 0.15)); want = zoom; if (busy) return; busy = true;
+    while (want !== null) { const x = want; want = null; let hw = 1; if (caps.zoom) { hw = clamp(x, caps.zoom.min, caps.zoom.max); try { await track.applyConstraints({ advanced: [{ zoom: hw }] }); } catch { hw = track.getSettings?.().zoom ?? 1; } } crop = Math.max(1, x / hw); v.style.transform = `scale(${crop})`; }
+    busy = false; try { localStorage.setItem(`zoom-${kind}`, zoom); } catch {}
+  }
+  e.querySelectorAll('[data-z]').forEach(b => b.onclick = () => setZoom(+b.dataset.z));
+  let pinch = null; const gap = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY), view = e.querySelector('.view');
+  view.addEventListener('touchstart', t => { if (t.touches.length === 2) pinch = { gap: gap(t.touches), zoom }; }, { passive: true }); view.addEventListener('touchmove', t => { if (pinch && t.touches.length === 2) { t.preventDefault(); setZoom(pinch.zoom * gap(t.touches) / pinch.gap); } }, { passive: false }); view.addEventListener('touchend', () => { pinch = null; });
+  q('x').onclick = close; q('old').onclick = () => { close(); old(); }; v.onloadeddata = () => { go.disabled = false; };
+  q('light').onclick = async () => { const on = q('light').getAttribute('aria-pressed') !== 'true'; try { await track.applyConstraints({ advanced: [{ torch: on }] }); q('light').setAttribute('aria-pressed', on); } catch {} };
+  go.onclick = async () => {
+    go.disabled = true; const w = v.videoWidth / crop, h = v.videoHeight / crop, c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, c.width, c.height);
+    shot = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); go.disabled = false; if (!shot || done) return; if (url) URL.revokeObjectURL(url); still.src = url = URL.createObjectURL(shot); review(true);
+  };
+  q('again').onclick = () => { shot = null; review(false); v.play().catch(() => {}); };
+  q('use').onclick = () => { close(); if (url) URL.revokeObjectURL(url); snap(f, kind, new File([shot], `${kind}.jpg`, { type: 'image/jpeg' })); };
+  try {
+    cam = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }); if (done) return cam.getTracks().forEach(t => t.stop());
+    v.srcObject = cam; v.play().catch(() => {}); track = cam.getVideoTracks()[0]; caps = track.getCapabilities?.() ?? {}; q('light').hidden = !caps.torch; if (caps.focusMode?.includes('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+    setZoom(+localStorage.getItem(`zoom-${kind}`) || 1);
+  } catch (x) { if (done) return; e.querySelector('p').textContent = x.name === 'NotAllowedError' ? 'The camera is blocked for this page. Allow it in the browser\'s site settings, or use the camera app.' : 'Can\'t open the camera here. Use the camera app instead.'; }
 }
 /** A phone photo can be 50 megapixels, 200 MB once opened. Ask for a small copy from the start. */
 async function shrunk(file) { try { const b = await createImageBitmap(file, { resizeWidth: 1500, resizeQuality: 'high' }); if (b.height <= 3000) return b; b.close(); } catch {} return createImageBitmap(file); }
@@ -1256,7 +1278,7 @@ async function snap(f, kind, file) {
     // Both readers' findings are weighed together; either one is enough.
     f.photos.push(j.id); f[kind === 'odo' ? 'odoPic' : 'pump'] = true;
     const mineOnly = kind === 'odo' ? ['odo'] : ['gal', 'price', 'total'], was = () => JSON.stringify(mineOnly.map(x => f[x])); if (!j.failed) { for (const x of mineOnly) if (j[x]) f[x] = j[x]; f.note = 'Double-checking…'; redraw(); }
-    const before = was(), none = j.failed || !mineOnly.some(x => j[x]); if (none) keepDraft(true); // the photo is safe on the laptop by now, whatever happens next
+    const before = was(), none = j.failed || (kind === 'odo' ? !j.odo : mineOnly.filter(x => j[x]).length < 3); if (none) keepDraft(true); // the photo is safe on the laptop by now, whatever happens next
     const m = !none ? { items: [], ms: 0 } : await within(onPhone({ data: px.data, w: c.width, h: c.height }, kind), 60e3); console.log('[reader]', kind, m.error ?? `${m.items.length} found in ${m.ms} ms`); if (was() !== before) { f.note = 'Kept the numbers you typed.'; return redraw(); }
     if (m.items?.length) { const all = [...(j.items ?? []), ...m.items]; delete j.failed; Object.assign(j, { far: false, mended: false, worked: null }, kind === 'odo' ? F.parseOdo(all, ex) : F.parsePump(all)); }
     if (j.failed) f.note = 'Photo kept, but it couldn\'t be read. Type the numbers in.';
