@@ -32,4 +32,4 @@ test('wildlife: records become squares', () => {
   const t = Date.parse('2020-12-01T00:00Z'), r = squares([0, 1, 2].map(i => ({ lon: -118, lat: 45, t: t - i * 366 * 86400e3, k: i ? 0 : 1 }))); assert.equal(r.cells.length, 1); assert.deepEqual(r.cells[0].slice(2, 6), [2, 1, 0, 0]);
   assert.deepEqual(['Mule Deer (Odocoileus)', 'ELK', 'ANTELOPE', '7. MOOSE', '13. DEER UNKNOWN', 'Owl', 'Moose or elk'].map(kindOf), [0, 1, 2, 3, 0, -1, 1]);
 });
-test('wildlife: the shipped file has all four states', async () => { const j = JSON.parse(await readFile(new URL('../public/wildlife.json', import.meta.url), 'utf8')); for (const s of ['OR', 'ID', 'MT', 'WY']) assert.ok(j.states[s].cells.length > 300 && j.states[s].cells[0].length === 18, s); });
+test('wildlife: the shipped file has every state', async () => { const j = JSON.parse(await readFile(new URL('../public/wildlife.json', import.meta.url), 'utf8')); for (const s of ['OR', 'ID', 'MT', 'WY', 'MO', 'IA']) assert.ok(j.states[s].cells.length > 300 && j.states[s].cells[0].length === 18, s); });

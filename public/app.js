@@ -691,7 +691,7 @@ const TABS = {
     const seen = new Map(); pts.forEach(p => p.active.forEach(a => { const o = seen.get(a.name) ?? { a, first: p, n: 0 }; o.last = p; o.n++; seen.set(a.name, o); }));
     box.innerHTML = (seen.size ? '<h3>National Weather Service alerts when you arrive</h3>' + [...seen.values()].map(({ a, first, last }) => `<div class="row s${P.alertLevel(a)}"><span class="bar"></span><span class="grow"><b>${esc(a.name)}</b><small>${esc(first.town ?? '')}${last.town !== first.town ? ` to ${esc(last.town ?? '')}` : ''}, from ${clock(first.t, first.d)}</small></span></div>`).join('') + '<h3>Along the way</h3>' : '')
       + items.map(({ z, n, g, a, t }) => g
-        ? `<div class="row s1"><span class="bar"></span><span class="ic">${g.icon}</span><span class="grow"><b>${g.kind} active</b><small>${esc(townAt((g.d + g.end) / 2))} · ${miles(g.end - Math.max(g.d, sched.d0))} where they're often hit · ${a.when === 'evening' ? 'the hours after sunset' : 'just before sunrise'}</small></span><span class="t">${clock(t, g.d)}</span></div>`
+        ? `<div class="row s1"><span class="bar"></span><span class="ic">${g.icon}</span><span class="grow"><b>${g.kind}</b><small>${esc(townAt((g.d + g.end) / 2))} · ${miles(g.end - Math.max(g.d, sched.d0))} where they're often hit · mostly in the dark</small></span><span class="t">${clock(t, g.d)}</span></div>`
         : n
         ? `<div class="row"><span class="bar"></span><span class="ic">${n.ref ? stopIcon(n.ref) : '⏸'}</span><span class="grow"><b>${esc(n.ref?.name ?? 'Wait')}</b><small>${esc(townAt(n.d))} · stopped ${span(n.sec)}</small></span><span class="t">${clock(n.from, n.d)}<small>to ${clock(n.to, n.d)}</small></span></div>`
         : `<button class="row s${z.sev}" data-t="${z.from.t}"><span class="bar"></span><span class="ic">${z.icon}</span><span class="grow"><b>${esc(z.label)}</b><small>${esc(z.from.town ?? '')} · ${miles(z.toD - z.from.d)}${describe(z.from) ? ' · ' + describe(z.from) : ''}${z.from.w?.also.length ? ' · ' + esc(z.from.w.also.join(', ').toLowerCase()) : ''}</small></span><span class="t">${clock(z.from.t, z.from.d)}</span></button>`).join('')
@@ -753,7 +753,7 @@ const TABS = {
     const good = list.filter(x => x.unknown < 1), best = (good.length ? good : list).reduce((a, b) => b.sum + (b.start - t0) / 3600 * 0.05 < a.sum + (a.start - t0) / 3600 * 0.05 ? b : a);
     const sched = P.schedule(r, options({ noHold: true })), pts = P.alongRoute(S.samples, sched), mine = { start: cur, arrive: sched.arrive, ...P.risk(pts, sched, Infinity, 'sev'), game: W.gameRisk(wild.list, sched).sec };
     const sel = list.reduce((a, b) => Math.abs(b.start - cur) < Math.abs(a.start - cur) ? b : a);
-    const worst = x => x.unknown >= 1 ? 'Too far ahead for a forecast' : `Worst: ${P.SEV[x.peak].toLowerCase()}${x.bad > 0.1 ? `, about ${span(x.bad * 3600)} of it slow or hazardous` : ''}${x.game > 300 ? `. 🦌 About ${span(x.game)} in deer or elk country at their active time` : ''}`;
+    const worst = x => x.unknown >= 1 ? 'Too far ahead for a forecast' : `Worst: ${P.SEV[x.peak].toLowerCase()}${x.bad > 0.1 ? `, about ${span(x.bad * 3600)} of it slow or hazardous` : ''}${x.game > 300 ? `. 🦌 About ${span(x.game)} in the dark where deer or elk are often hit` : ''}`;
     const line = x => `${x === list[0] ? 'Leave now' : `Leave ${clock(x.start, 0)}`}, arrive ${clock(x.arrive, r.dist)}. ${worst(x)}.`;
     const sun = [['First light', P.nextSunUp(lat, lon, t0, -6)], ['Sunrise', P.nextSunUp(lat, lon, t0)]].filter(x => x[1]);
     const local = t => new Date((t + off) * 1000).toISOString().slice(0, 16), on = t => Math.abs(cur - t) < 90;
@@ -909,7 +909,7 @@ const TABS = {
     box.innerHTML = `
       <label class="f">Miles on a full tank<select data-s="tank">${[150, 180, 200, 215, 230, 260, 300, 350, 400].map(v => `<option ${v === S.set.tank ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="f">Speed limit changes<select data-s="limitCalls">${[[1, 'Announce big changes'], [2, 'Only when it drops'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.limitCalls ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label class="f">Deer and elk alerts<select data-s="game">${[[1, 'At dusk and dawn, where they\'re often hit'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Deer and elk alerts<select data-s="game">${[[1, 'After dark, where they\'re often hit'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">State lines<select data-s="borders">${[[1, 'Announce and celebrate'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.borders ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Speeding chime<select data-s="chime">${[[0, 'Off'], [5, '5 mph over'], [10, '10 mph over'], [15, '15 mph over']].map(([v, l]) => `<option value="${v}" ${v === S.set.chime ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Quiet lead-in for Bluetooth<select data-s="lead">${[[0, 'Off'], [500, '0.5 seconds'], [800, '0.8 seconds'], [1200, '1.2 seconds'], [1800, '1.8 seconds'], [2500, '2.5 seconds']].map(([v, l]) => `<option value="${v}" ${v === +S.set.lead ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -924,7 +924,7 @@ const TABS = {
       <p class="dim"><small>Tap a kind to turn it on, make it a ★ favorite, or turn it off. Favorites, and places near stops you're already making, come up more.</small></p>
       <div class="chips" id="cats">${Object.entries(CATS).map(([k, l]) => `<button type="button" data-cat="${k}" aria-pressed="${catOf(k) > 0}">${catOf(k) === 2 ? '★ ' : ''}${l}</button>`).join('')}</div>
       <label class="f">Colors<select data-s="theme">${['auto', 'light', 'dark'].map(v => `<option ${v === S.set.theme ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
-      <h3>Road report keys</h3><p>Utah, Idaho and Oregon share live road reports with a free key. Make an account on each site, get a developer key, then paste it here. Wyoming needs no key.</p>${[['UT', 'www.udottraffic.utah.gov/developers/doc'], ['ID', '511.idaho.gov/developers/doc'], ['OR', 'apiportal.odot.state.or.us/product/tripcheck-data-api']].map(([st, h]) => `<label class="f">${DOT[st]}<input type="text" data-key="${st}" placeholder="Paste key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="dim"><small><span id="key${st}"></span> <a href="https://${h}" target="_blank" rel="noopener">Get a key</a></small></p>`).join('')}
+      <h3>Road report keys</h3><p>Utah, Idaho and Oregon share live road reports with a free key. Make an account on each site, get a developer key, then paste it here. Wyoming and nine Plains and Midwest states need no key.</p>${[['UT', 'www.udottraffic.utah.gov/developers/doc'], ['ID', '511.idaho.gov/developers/doc'], ['OR', 'apiportal.odot.state.or.us/product/tripcheck-data-api']].map(([st, h]) => `<label class="f">${DOT[st]}<input type="text" data-key="${st}" placeholder="Paste key" autocomplete="off" autocapitalize="off" spellcheck="false"></label><p class="dim"><small><span id="key${st}"></span> <a href="https://${h}" target="_blank" rel="noopener">Get a key</a></small></p>`).join('')}
       <h3>No signal</h3><p>Save the map along your route to the laptop, so it still draws in dead zones. Uses roughly 100 MB of data for a cross-country trip.</p><button class="wide" id="save" ${route() ? '' : 'disabled'}>Save map for this route</button><p id="saveState" class="dim"></p>
       <button class="wide" id="about">About the data</button>`;
     box.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { const k = b.dataset.cat, v = (catOf(k) + 1) % 3; S.set.cats = { ...S.set.cats, [k]: v }; saveSettings(); b.setAttribute('aria-pressed', v > 0); b.textContent = `${v === 2 ? '★ ' : ''}${CATS[k]}`; });
@@ -1220,7 +1220,7 @@ function lookDetail(box, k) {
     function dayHours(d) {
       const pick = d.slots.find(s => s.t === k.t) ?? d.best, top = Math.max(6, ...d.slots.map(s => s.sum));
       return `<div class="day"><div class="bars">${d.slots.map(s => `<button data-t="${s.t}" class="s${s.peak}" aria-pressed="${s === pick}" aria-label="Leave ${T(s.t).time}: ${mood(s)}"><i style="height:${Math.max(6, s.sum / top * 100)}%"></i></button>`).join('')}</div><div class="axis"><span>${T(d.slots[0].t).time}</span><span>Risk by leaving time</span><span>${T(d.slots.at(-1).t).time}</span></div>
-        <p><b>Leave ${T(pick.t).time}, arrive ${localDay(pick.arrive, j.arriveOff).date} about ${localDay(pick.arrive, j.arriveOff).time}</b><br>${mood(pick)}: ${esc(why(pick))}.${pick.bad > 0.1 ? ` About ${span(pick.bad * 3600)} slow or hazardous.` : ''}${pick.game > 300 ? ` 🦌 About ${span(pick.game)} in deer or elk country at their active time.` : ''}</p><button class="primary" id="use">Plan this trip for ${T(pick.t).date}, ${T(pick.t).time}</button></div>`;
+        <p><b>Leave ${T(pick.t).time}, arrive ${localDay(pick.arrive, j.arriveOff).date} about ${localDay(pick.arrive, j.arriveOff).time}</b><br>${mood(pick)}: ${esc(why(pick))}.${pick.bad > 0.1 ? ` About ${span(pick.bad * 3600)} slow or hazardous.` : ''}${pick.game > 300 ? ` 🦌 About ${span(pick.game)} in the dark where deer or elk are often hit.` : ''}</p><button class="primary" id="use">Plan this trip for ${T(pick.t).date}, ${T(pick.t).time}</button></div>`;
     }
     box.querySelectorAll('[data-day]').forEach(x => x.onclick = () => { k.day = k.day === +x.dataset.day ? null : +x.dataset.day; k.t = null; renderTab(); });
     box.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { k.t = +x.dataset.t; renderTab(); });
@@ -1700,8 +1700,8 @@ function workList() {
 
 // ---- road reports from Wyoming, Utah and Idaho ----
 let wydotList = [], list511 = [], reportTried = 0;
-const reportSaid = new Set(), DOT = { WY: 'Wyoming', UT: 'Utah', ID: 'Idaho', OR: 'Oregon' };
-const DOT_LINK = { WY: 'https://www.wyoroad.info/pls/Browse/WRR.RoutesResults?SelectedRoute=I80', UT: 'https://www.udottraffic.utah.gov/', ID: 'https://511.idaho.gov/', OR: 'https://tripcheck.com/' };
+const reportSaid = new Set(), DOT = { WY: 'Wyoming', UT: 'Utah', ID: 'Idaho', OR: 'Oregon', NE: 'Nebraska', IA: 'Iowa', MO: 'Missouri', KS: 'Kansas', SD: 'South Dakota', ND: 'North Dakota', MN: 'Minnesota', WI: 'Wisconsin', IL: 'Illinois' };
+const DOT_LINK = { WY: 'https://www.wyoroad.info/pls/Browse/WRR.RoutesResults?SelectedRoute=I80', UT: 'https://www.udottraffic.utah.gov/', ID: 'https://511.idaho.gov/', OR: 'https://tripcheck.com/', NE: 'https://new.511.nebraska.gov/', IA: 'https://511ia.org/', MO: 'https://traveler.modot.org/map/', KS: 'https://www.kandrive.gov/', SD: 'https://sd511.org/', ND: 'https://travel.dot.nd.gov/', MN: 'https://511mn.org/', WI: 'https://511wi.gov/', IL: 'https://www.gettingaroundillinois.com/' };
 const WY_PARTS = Array.from({ length: 40 }, (_, i) => ({ from: i * 10, to: i * 10 + 10, dir: '', text: `${i}`, level: 0 }));
 const inWyoming = r => P.placeReport(r, WY_PARTS).length > 0;
 const placeReports = r => [...P.placeReport(r, wydotList).map(s => ({ ...s, state: 'WY', road: 'I-80' })), ...P.place511(r, list511)].sort((a, b) => a.d - b.d);
@@ -1724,11 +1724,11 @@ function reportList() {
   const I = S.reportInfo; if (!I.states.length) return '';
   const row = s => `<div class="row s${Math.min(4, s.level)}"><span class="bar"></span><span class="ic">${s.level ? reportIcon(s) : '❔'}</span><span class="grow"><b>${esc(s.text)}</b><small>${esc(s.road)} · ${esc(townAt(s.d))} · ${miles(s.end - Math.max(s.d, S.d))}${s.at ? ` · oldest report ${span(now() - s.at)} ago` : ''}${[s.advisory, s.restriction].filter(Boolean).map(x => `<br>${esc(x)}`).join('')}</small></span><span class="t">${s.d <= S.d ? 'here' : miles(s.d - S.plan.sched.d0)}</span></div>`;
   return I.states.map(st => {
-    const all = S.report.filter(s => s.state === st && s.end > S.d), list = all.filter(s => !/^dry$/i.test(s.text) || s.advisory || s.restriction), link = `<a href="${DOT_LINK[st]}" target="_blank" rel="noopener">Full report and cameras</a>`;
+    const all = S.report.filter(s => s.state === st && s.end > S.d), list = all.filter(s => !/^(dry|normal for the season)$/i.test(s.text) || s.advisory || s.restriction), link = `<a href="${DOT_LINK[st]}" target="_blank" rel="noopener">Full report and cameras</a>`;
     if (I.needKey.includes(st)) return `<h3>${DOT[st]} roads</h3><p>Not connected yet. Add ${DOT[st]}'s free key in Setup. ${link}</p>`;
     if (!I.at[st]) return `<h3>${DOT[st]} roads</h3><p>The road report hasn't loaded. ${link}</p>`;
-    if (!all.length) return S.report.some(s => s.state === st) ? '' : `<h3>${DOT[st]} roads</h3><p>No reports for the roads on this route. ${link}</p>`;
-    return `<h3>${DOT[st]} roads right now</h3>${list.map(row).join('') || '<p>Every reported section is dry.</p>'}<p class="dim"><small>From the ${DOT[st]} DOT, checked ${span(now() - I.at[st])} ago${I.failed.includes(st) ? ', not answering since' : ''}. This is the road now, and may change before you get there. ${link}</small></p>`;
+    if (!all.length) return !['UT', 'ID', 'OR', 'WY'].includes(st) || S.report.some(s => s.state === st) ? '' : `<h3>${DOT[st]} roads</h3><p>No reports for the roads on this route. ${link}</p>`;
+    return `<h3>${DOT[st]} roads right now</h3>${list.map(row).join('') || `<p>Every reported section is ${all.some(s => /normal/i.test(s.text)) ? 'normal for the season' : 'dry'}.</p>`}<p class="dim"><small>From the ${DOT[st]} DOT, checked ${span(now() - I.at[st])} ago${I.failed.includes(st) ? ', not answering since' : ''}. This is the road now, and may change before you get there. ${link}</small></p>`;
   }).join('');
 }
 

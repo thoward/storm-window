@@ -22,6 +22,7 @@ import { FEEDS, parse511 } from './lib/roads511.js';
 import { parseMeta, parseOregon } from './lib/oregon.js';
 import { missingFrom } from './lib/chains.js';
 import { gather } from './lib/wildlife.js';
+import { OPEN, eventsUrl, openUrl, parseOpen, parseOpenEvents } from './lib/midwest.js';
 import { gameRisk, hotStretches } from './public/wildlife.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
 
@@ -594,12 +595,16 @@ const WORK = [
   ['Washington', [-125, 45.5, -116.9, 49.1], 'https://wzdx.wsdot.wa.gov/api/v4/WorkZoneFeed'],
   ['Oregon', [-124.7, 41.9, -116.4, 46.3], '/WZDx/v4.0/Workzones', 'OR'], // through Oregon's key
   ['Utah', [-114.1, 36.9, -109, 42.1], EVENTS.UT, 'UT'],
+  ['Nebraska', [-104.1, 39.9, -95.3, 43.1], 'open:NE'], // no WZDx feed, so its 511 list covers road work too
+  ['Iowa incidents', [-96.7, 40.3, -90.1, 43.6], 'open:IA'],
+  ['Missouri incidents', [-95.8, 35.9, -89, 40.7], 'open:MO'],
   ['Idaho incidents', [-117.3, 41.9, -111, 49.1], EVENTS.ID, 'ID'], // its road work comes from the open feed above
 ];
 const workCache = new Map();
 async function workFeed([state, , url, needs]) {
-  const events = Object.values(EVENTS).includes(url), c = workCache.get(state); if (c && now() - c.at < (c.bad ? 120 : events ? 300 : 1800)) return c;
+  const open = url.startsWith('open:') && url.slice(5), events = open || Object.values(EVENTS).includes(url), c = workCache.get(state); if (c && now() - c.at < (c.bad ? 120 : events ? 300 : 1800)) return c;
   try {
+    if (open) { workCache.set(state, { at: now(), list: parseOpenEvents(open, (await (await get(eventsUrl(open), { timeout: 15000 })).json()).features, now()) }); return workCache.get(state); }
     if (events) {
       const base = process.env.STORMWINDOW_511_URL ? `${process.env.STORMWINDOW_511_URL}/${needs}/event` : url;
       const text = await (await get(`${base}?${new URLSearchParams({ key: (await readKeys())[needs], format: 'json' })}`, { timeout: 15000 })).text();
@@ -648,7 +653,8 @@ async function loadOregon(key) {
   if (!n || !Object.keys(meta.road).length) throw new HttpError(502, 'Oregon accepted the key, but its reports look different than expected');
   return { at: now(), xml, meta };
 }
-const loadFeed = (st, key) => st === 'OR' ? loadOregon(key) : load511(st, key), readFeed = (st, nums) => st === 'OR' ? parseOregon(feeds.OR.xml, feeds.OR.meta, nums) : parse511(st, feeds[st].rows, nums);
+const loadOpen = async st => { const j = await (await get(openUrl(st), { timeout: 20000 })).json(); if (!j.features?.length) throw new HttpError(502, `No ${st} road conditions came back`); return { at: now(), rows: j.features }; };
+const loadFeed = (st, key) => st in OPEN ? loadOpen(st) : st === 'OR' ? loadOregon(key) : load511(st, key), readFeed = (st, nums) => st in OPEN ? parseOpen(st, feeds[st].rows, nums, now()) : st === 'OR' ? parseOregon(feeds.OR.xml, feeds.OR.meta, nums) : parse511(st, feeds[st].rows, nums);
 async function load511(st, key) {
   const base = process.env.STORMWINDOW_511_URL ? `${process.env.STORMWINDOW_511_URL}/${st}` : FEEDS[st];
   const text = await (await get(`${base}?${new URLSearchParams({ key, format: 'json' })}`, { timeout: 20000 })).text();
@@ -658,8 +664,8 @@ async function load511(st, key) {
 }
 async function apiRoads511(q) {
   const keys = await readKeys(), nums = new Set((q.get('roads') ?? '').split(',').filter(x => /^\d+$/.test(x))), out = { list: [], at: {}, needKey: [], failed: [] };
-  await Promise.all((q.get('states') ?? '').split(',').filter(st => KEYED.includes(st)).map(async st => {
-    if (!keys[st]) return out.needKey.push(st);
+  await Promise.all((q.get('states') ?? '').split(',').filter(st => KEYED.includes(st) || st in OPEN).map(async st => {
+    if (!keys[st] && !(st in OPEN)) return out.needKey.push(st);
     try {
       if (now() - (feeds[st]?.at ?? 0) > 300) await (feedBusy[st] ??= loadFeed(st, keys[st]).then(f => { feeds[st] = f; }).finally(() => { delete feedBusy[st]; }));
     } catch (e) { console.warn(new Date().toLocaleTimeString(), `${st} road report`, e.message.slice(0, 120)); out.failed.push(st); }

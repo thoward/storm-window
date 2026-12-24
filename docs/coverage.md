@@ -12,6 +12,7 @@ Each state publishes its own. We should have one internal shape (what `parse511`
 |---|---|---|
 | Shared 511 software (`/developers/doc`) | UT, ID working. Same developer page found in NV, AZ, WI, NY, GA, LA, AK; their field names are not checked | Free, one per state |
 | Oregon TripCheck | OR (`lib/oregon.js`), also has crashes and road weather stations | Free |
+| Iowa DOT's open map layers (`lib/midwest.js`) | Winter roads: NE, IA, MO, KS, SD, ND, MN, WI, IL. Events: NE (work and incidents), IA and MO (incidents) | None |
 | Wyoming web report | WY, I-80 only so far | None |
 | Caltrans CWWP2 | CA, chain controls per district | None |
 | WSDOT traveler API | WA, mountain passes | Free, terms not checked |
