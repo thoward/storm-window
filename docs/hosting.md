@@ -84,7 +84,9 @@ These are recommendations, not decisions.
 
 **Reading photos.** The laptop does all of it, with two readers whose findings `parsePump` / `parseOdo` weigh together: Apple's (`tools/ocr.swift`) and PaddleOCR's PP-OCRv5 mobile models plus a seven-segment matcher (`lib/read.js`, run by `tools/read-photo.mjs` in a process of its own). On ten photos from the December 2026 trip, each missed at least one and both together got all ten.
 
-The phone used to run the second reader (26 MB to load). It stopped because memory ran out: measured on a Mac at phone size, the map holds about 560 MB of graphics memory and the page about 330 MB, and it doesn't grow over a long drive. Adding a camera made Android close things, Tailscale included. So the camera is `public/camera.html`, a page with no map, which brings graphics memory to about 60 MB. Photos wait in the phone's cache until a host has them.
+The phone used to run the second reader (26 MB to load). It stopped because memory ran out and Android closed things, Tailscale included. So the camera is `public/camera.html`, a page with no map. Photos wait in the phone's cache until a host has them.
+
+**Memory, measured on a Mac at phone size (2026-12-24).** Graphics about 560 MB with the app driving, about 60 MB on the camera page. Roughly 340 MB of the first number is a fixed pool the Mac's graphics driver keeps while any map is moving, even a bare one, so don't expect the same number on a phone. No difference: the first version against today's, the public land layer, radar, the route line, markers, page effects. About 360 miles at high speed didn't build up either; the map library drops tiles behind the car. Not measured yet: the phone itself.
 
 - Apple's reader needs macOS. The second one runs anywhere Node does, apart from opening the JPEG (`sips`).
 - Scores on 5 real photos plus tilted, small and poor-quality copies (35 images, 2026-12-23): phone 34, improved Apple 34, both together 35. The phone's settings were tuned on these same photos, so expect a little less on new pumps.
