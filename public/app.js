@@ -7,6 +7,7 @@ import * as B from '/borders.js';
 import { visits as landVisits } from '/lands.js';
 import { sentences, voiceChoices } from '/aloud.js';
 import * as T from '/stories.js';
+import { nextPicture, show as showFun } from '/fun.js';
 import * as W from '/wildlife.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
@@ -19,7 +20,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, speaker: '', teller: '', rate: 1, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, stories: 0, autoplay: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, speaker: '', teller: '', rate: 1, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, fun: 1, stories: 0, autoplay: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -1022,9 +1023,10 @@ const TABS = {
     box.innerHTML = `
       <label class="f">Miles on a full tank<select data-s="tank">${[150, 180, 200, 215, 230, 260, 300, 350, 400].map(v => `<option ${v === S.set.tank ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="f">Speed limit changes<select data-s="limitCalls">${[[1, 'Announce big changes'], [2, 'Only when it drops'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.limitCalls ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label class="f">Animal alerts<select data-s="game">${[[1, 'At the worst places and times'], [2, 'The same, without the deer'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Animal alerts<select data-s="game">${[[1, 'At the worst places and times'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">State lines and welcomes<select data-s="borders">${[[1, 'Announce and celebrate'], [2, 'Also big cities and reservations'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.borders ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Stories and places ahead<select data-s="autoplay">${[[1, 'Play by themselves'], [0, 'Show them, tap to hear']].map(([v, l]) => `<option value="${v}" ${v === +S.set.autoplay ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Alert animations<select data-s="fun">${[[1, 'On'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === +S.set.fun ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">New passport stamps<select data-s="stampFun">${[[1, 'Star and coin sound'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.stampFun ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">“Where am I?” in the menu<select data-s="whereAmI">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.whereAmI ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Public land on the map<select data-s="landMap">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.landMap ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -2073,7 +2075,7 @@ function renderWind(w) {
   box.querySelector('small').textContent = calm ? '' : { left: 'from left', right: 'from right', head: 'headwind', tail: 'tailwind' }[on.kind] ?? (x.dir == null ? '' : `from ${compass(x.dir)}`);
   box.title = seen ? `Measured at ${seen.name}, ${span(now() - seen.t)} ago` : 'Forecast';
   if (S.nav && !S.trip.paused && on.level === 2 && g.speed > 13 && now() - windSaid > 1800) {
-    windSaid = now(); say(`Caution, ${['left', 'right'].includes(on.kind) ? `strong crosswind from the ${on.kind}` : 'very strong wind'}, ${gusty ? 'gusting' : 'around'} ${mph(gusty ? x.gust : x.wind)} miles an hour.`);
+    windSaid = now(); picture('wind', on.kind === 'right' ? 'right' : 'left'); say(`Caution, ${['left', 'right'].includes(on.kind) ? `strong crosswind from the ${on.kind}` : 'very strong wind'}, ${gusty ? 'gusting' : 'around'} ${mph(gusty ? x.gust : x.wind)} miles an hour.`);
   }
 }
 
@@ -2144,12 +2146,19 @@ async function placeWild() {
 }
 function watchWild() {
   if (!S.set.game || S.trip.paused || !onRoute) return;
-  for (const s of wild.list) { const line = W.gameCall(s, S.d, now(), wild.said); if (line) { say(line); notice(`🦌 ${line}`, 12); if (S.set.game === 1) deer(); return; } }
+  for (const s of wild.list) { const line = W.gameCall(s, S.d, now(), wild.said); if (line) { say(line); notice(`🦌 ${line}`, 12); picture('deer'); return; } }
 }
-/** A deer hops across the road on the map, with a little one trying to keep up. */
-function deer() {
-  document.querySelector('.deer')?.remove(); const e = document.createElement('div'); e.className = 'deer'; e.setAttribute('aria-hidden', 'true'); e.innerHTML = '<span><i>🦌</i></span><span class="fawn"><i>🦌</i></span>'; const at = me.getLngLat() && map.project(me.getLngLat()); // just ahead of the car, wherever that is on the screen
-  if (at) e.style.top = `${clamp(map.getContainer().getBoundingClientRect().top + at.y - 42, 160, innerHeight - 160)}px`; document.body.append(e); setTimeout(() => e.remove(), 7000);
+/** A small picture to go with an alert, right where the road is ahead of the car. */
+function picture(kind, from) {
+  if (!S.set.fun || !kind || document.hidden || !$('sheet').hidden) return; const at = me.getLngLat() && map.project(me.getLngLat());
+  showFun(kind, { from, y: at ? clamp(map.getContainer().getBoundingClientRect().top + at.y - 42, 160, innerHeight - 160) : innerHeight * 0.46 });
+}
+/** Weather and road reports are spoken well ahead. Their picture waits until they're about a mile off. */
+const pictured = []; let worksite = null; // the last road work announced
+function watchPictures() {
+  if (!S.set.fun || !onRoute || S.trip.paused || !S.plan) return; const { storm, pts } = S.plan, wet = P.nextWet(pts);
+  const near = nextPicture([worksite, storm && { d: storm.from.d, text: stormName(storm), sev: storm.peak }, wet && { d: wet.from.d, text: wet.label, sev: 1 }, ...S.report.filter(x => x.serious).map(x => ({ d: x.d, text: x.text, sev: x.level }))].filter(Boolean), S.d, pictured);
+  if (near) { pictured.push(near); picture(near.kind); }
 }
 // ---- speed limit changes: a mile's notice of a big drop, and a word when it goes back up ----
 const limitSaid = [], TURNS = s => !['depart', 'arrive', 'continue', 'new name', 'notification'].includes(s.type);
@@ -2182,7 +2191,7 @@ function watchBorders() {
   }
 }
 function welcome(code) {
-  const [name, nick, icon] = B.STATES[code]; say(`Welcome to ${name}!`); splash(icon, 'Welcome to', name, nick); floatUp(icon); setTimeout(() => floatUp(icon), 900);
+  const [name, nick, icon] = B.STATES[code]; say(`Welcome to ${name}!`); splash(icon, 'Welcome to', name, nick); if (S.set.fun) { floatUp(icon); setTimeout(() => floatUp(icon), 900); }
 }
 function splash(icon, top, name, under) {
   document.querySelector('.welcome')?.remove(); const e = document.createElement('div'); e.className = 'welcome'; e.setAttribute('aria-hidden', 'true'); e.innerHTML = `<i>${icon}</i><small>${top}</small><b>${esc(name)}</b><span>${esc(under)}</span>`; document.body.append(e); setTimeout(() => e.remove(), 7000);
@@ -2220,7 +2229,7 @@ function watchTales() {
 }
 function tellTale(s, extra = false) {
   if (!window.speechSynthesis) return; stopReading(); tales.told.add(s.id); try { localStorage.setItem('talesTold', JSON.stringify([...tales.told].slice(-500))); } catch {}
-  const r = reading = { parts: sentences(extra ? s.more : [`Story time. ${s.title}`, ...s.text]), i: 0, u: null, tale: s, extra }; unlockAudio(); readButton(); taleCard(s, extra); tellFriends(); soundLead(() => { if (reading === r) setTimeout(() => { if (reading === r) readOn(); }, extra ? 0 : twinkle()); });
+  const r = reading = { parts: sentences(extra ? s.more : [`Story time. ${s.title}`, ...s.text]), i: 0, u: null, tale: s, extra }; unlockAudio(); readButton(); taleCard(s, extra); tellFriends(); soundLead(() => { if (reading !== r) return; if (!extra) picture('story'); setTimeout(() => { if (reading === r) readOn(); }, extra ? 0 : twinkle()); });
 }
 function taleDone(s, extra) {
   tales.last = now(); if (extra || !s.more) return taleCard(null);
@@ -2329,11 +2338,11 @@ function onFix(g) {
     if (g.speed > 11 && dt > 0 && dt < 20 && S.d > before && S.d - before < 60 * dt) { paceAcc.real += dt; paceAcc.model += P.modelTime(route(), S.d) - P.modelTime(route(), before); }
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
     if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
-    speakGuidance(); watchBorders(); watchLands(); watchTales(); watchLimits(); watchWild();
+    speakGuidance(); watchBorders(); watchLands(); watchTales(); watchLimits(); watchWild(); watchPictures();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     if (g.speed > 13) for (const w of S.work) {
       if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;
-      const line = P.workCall(w, S.d, workSaid, { turnBefore: route().steps.some(s => s.d > S.d && s.d < w.d + MI) }); if (line) { say(line); break; }
+      const line = P.workCall(w, S.d, workSaid, { turnBefore: route().steps.some(s => s.d > S.d && s.d < w.d + MI) }); if (line) { if (!w.closed && !['crash', 'incident'].includes(w.kind)) worksite = { d: w.d, kind: 'work' }; say(line); break; }
     }
   } else if (g.speed > 4 && !active().some(s => s.at)) reroute(); // creeping around a parking lot isn't a new route
   if (P.speedAlert(speeding, { mph: g.speed == null ? null : g.speed * 2.23694, limit: limitHere(), t: g.t, margin: S.set.chime })) chime();
@@ -2392,7 +2401,8 @@ function watchGps() {
 }
 
 // ---- boot ----
-window.app = { S, P, map, openStop, onFix, used, air, hoursAt, compute, deer }; // handy in the console
+window.app = { S, P, map, openStop, onFix, used, air, hoursAt, compute, picture };
+if (S.set.game === 2) { S.set.game = 1; S.set.fun = 0; saveSettings(); } // from when only the deer had a switch // handy in the console
 applyTheme(); render(); startGps();
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
 S.trip = await api('/api/trip', undefined, 8000).catch(() => store.get('trip')) ?? null;
