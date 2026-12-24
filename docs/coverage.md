@@ -56,3 +56,17 @@ Idaho publishes a map layer of its highway history signs, with titles, positions
 ### Later: spoken citations
 
 Sources are listed with each story in the app and aren't read aloud. Worth exploring: how to credit them by ear without breaking the mood. Ideas: one short line at the end ("That's from the Idaho State Historical Society"), only inside "Tell me more", or a "Where's that from?" button. Say the publisher and leave out the link. Stories resting on a single source, such as `boise-name`, should get a second one first.
+
+## Calmer on hard stretches (planned, after the trip)
+
+Today: `quiet` in `public/stories.json` lists stretches of road by hand, each with a name and two end points. No story starts there or starts too late to finish before one, and a story still playing at the edge stops. Cabbage Hill in Oregon is the only entry. It covers stories only.
+
+Next: work out hard stretches automatically, for any road.
+
+- The road: steep grades (elevation data) and sharp curves (the route's shape).
+- Conditions: ice and snow reports, strong gusts, heavy rain, road work with lane shifts.
+- The driving: a sudden drop well below the speed limit.
+
+When enough of these add up, whatever the app starts by itself waits: stories, places, animations and the jingle. They play afterward if they still make sense, and missed stories stay in the list. Directions and safety warnings always come through, anything tapped still works, and nothing locks. One setting turns it off. Hand-marked stretches stay, for what the data misses.
+
+Tune it by replaying the recorded St. Louis to Portland drive and asking whether it went quiet in the right places. Too sensitive would silence half of Wyoming.
