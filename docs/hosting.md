@@ -46,7 +46,7 @@ Update this table with what's learned once Cloudflare works.
 | Files on disk | `readFile` / `writeAtomic` in `server.js` | A storage interface |
 | Friends' server | `lib/share.js` | Same split; keep it unable to reach private data |
 | Town names | `readFileSync` in `lib/geo.js` | Load `towns.tsv` another way |
-| Photo reading (second opinion) | `tools/ocr.swift`, run by `apiPhoto` | Nothing: the phone's reader is enough |
+| Photo reading | `tools/ocr.swift` and `tools/read-photo.mjs`, run by `apiPhoto` | A small container or a Worker with the same models; see Reading photos |
 | Memory held between requests | Forecasts, speed limits, request spacing for OSRM | Can't be assumed on Workers |
 | Offline map save | `/api/offline` saves to the laptop's disk | A phone-side version |
 
@@ -82,11 +82,13 @@ These are recommendations, not decisions.
 
 **Sign-in.** One token per device, checked by both backends (see Peers and switching). Cloudflare Access is less work if only one address is ever used, but its cookie sign-in is a poor fit for calls between addresses.
 
-**Reading photos.** The phone reads them itself (`lib/read.js`, run by `public/reader.js` in a worker), so this part works with either host and without a signal. PaddleOCR's PP-OCRv5 mobile models find and read the text, and a matcher reads seven-segment digits. The files come from `node tools/fetch-reader.mjs` into `data/reader`: 28 MB on disk, about 17 MB to download, kept by the phone for a month.
+**Reading photos.** The laptop does all of it, with two readers whose findings `parsePump` / `parseOdo` weigh together: Apple's (`tools/ocr.swift`) and PaddleOCR's PP-OCRv5 mobile models plus a seven-segment matcher (`lib/read.js`, run by `tools/read-photo.mjs` in a process of its own). On ten photos from the December 2026 trip, each missed at least one and both together got all ten.
 
-- On the laptop, Apple's reader (`tools/ocr.swift`) runs too and `parsePump` / `parseOdo` weigh both. The plan is to drop it once the phone's reader has proven itself on real stops.
+The phone used to run the second reader (26 MB to load). It stopped because memory ran out: measured on a Mac at phone size, the map holds about 560 MB of graphics memory and the page about 330 MB, and it doesn't grow over a long drive. Adding a camera made Android close things, Tailscale included. So the camera is `public/camera.html`, a page with no map, which brings graphics memory to about 60 MB. Photos wait in the phone's cache until a host has them.
+
+- Apple's reader needs macOS. The second one runs anywhere Node does, apart from opening the JPEG (`sips`).
 - Scores on 5 real photos plus tilted, small and poor-quality copies (35 images, 2026-12-23): phone 34, improved Apple 34, both together 35. The phone's settings were tuned on these same photos, so expect a little less on new pumps.
-- On Cloudflare: serve the `data/reader` files from R2 or as static assets. `apiPhoto` only has to store the photo and answer `{ id, failed: true }`.
+- On Cloudflare: run `lib/read.js` in a container, or in a Worker if the models fit its memory limit (not tested). Until then, `apiPhoto` can store the photo and answer `{ id, failed: true }`, and the numbers get typed in.
 - If a new kind of display defeats it: a Workers AI vision model has a free daily allowance and costs money past it, so ask first.
 
 Typing the numbers always works.
