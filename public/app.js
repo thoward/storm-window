@@ -158,7 +158,7 @@ function compute() {
   let ideas = { stops: [], gaps: [] };
   if (S.samples.some(s => s.wx) && S.pois.length) {
     // Leave out places you don't like, unless that would leave you short of fuel.
-    const pois = S.pois.filter(p => !L.dodge(places, p, 'gas')), food = S.food.filter(p => !L.dodge(places, p, 'food')); ideas = planWith(pois, food);
+    const pois = S.pois.filter(p => !L.dodge(places, p, 'gas')), nice = S.food.filter(p => !L.dodge(places, p, 'food')), food = nice.length ? nice : S.food; ideas = planWith(pois, food);
     const rough = new Set(ideas.stops.filter(x => x.why === 'sleep' && L.dodge(places, x.poi, 'lot')).map(x => x.poi.id)); if (rough.size) ideas = planWith(pois.filter(p => !rough.has(p.id) && !L.dodge(places, p, 'lot')), food);
     if (pois.length < S.pois.length && ideas.gaps.length) { const all = planWith(S.pois, food); if (all.gaps.length < ideas.gaps.length) ideas = all; }
   }
@@ -707,6 +707,7 @@ const TABS = {
     const spots = S.kind === 'food' ? S.spots.filter(s => s.d > sched.d0).map(s => Object.assign(s, { n: eats(s).length })).filter(s => s.n) : [];
     const mealBy = p => { const x = [...mine.filter(s => s.on !== false), ...suggested.map(s => s.poi)].find(s => s.kind !== 'food' && Math.abs(s.d - p.d) < 2.5 * MI); return x ? `by your ${esc(x.name)} stop` : ''; };
     const wx = (p, t) => { const w = nearest(p.d)?.wx, x = P.weatherAt(w, t); return x ? `${x.icon} ${tempF(x.temp)}` : ''; };
+    const good = list.filter(p => L.rank(places, p) >= 0).length, poiRow = (p, i) => row(p, i, 'data-poi', `${miles(p.d - sched.d0)}<small>${clock(sched.eta(p.d), p.d)}</small>`, [esc(p.town ?? ''), p.kind === 'rest' ? (p.noToilets ? 'parking only' : 'rest area') : '', p.mile && p.mile !== 'NA' && esc(/^\d/.test(p.mile) ? `mile ${p.mile}` : p.mile), p.unsure && 'check which side', hrs(p), wx(p, sched.eta(p.d))].filter(Boolean).join(' · '));
     box.innerHTML = (al ? `<p><b>${esc(al.name)}</b> near ${esc(storm.worst.town ?? '')} until ${clock(al.ends, storm.worst.d)}.</p>` : '')
       + (a?.storm ? `<p><b>${esc(a.storm.worst.w?.label ?? 'Severe weather')}</b> near ${esc(a.storm.from.town ?? '')} at ${clock(a.storm.from.t, a.storm.from.d)}. ${a.best ? `Stopping about ${span(a.best.min * 60)} before it avoids the worst.` : a.worsens ? 'Waiting makes it worse.' : 'A wait of up to 5 hours doesn\'t clear it; try a longer stop below.'}</p>` : '')
       + (S.trip.hold && S.plan.o.holds ? '<button class="wide" id="unhold">Cancel the planned wait</button>' : '')
@@ -718,8 +719,10 @@ const TABS = {
       + (S.poiState ? `<p class="dim">${esc(S.poiState)}</p>` : '')
       + (S.kind === 'food' ? spots.map((s, i) => row({ kind: 'food', name: s.town || townAt(s.d) }, i, 'data-spot', `${miles(s.d - sched.d0)}<small>${clock(sched.eta(s.d), s.d)}</small>`, `${s.n} place${s.n > 1 ? 's' : ''} likely open`)).join('') : '')
       + (S.kind === 'fav' ? favRows(sched, row) : '') + (S.kind === 'sight' ? sightRows(sched, on, row) : '')
-      + list.slice(0, S.more).map((p, i) => row(p, i, 'data-poi', `${miles(p.d - sched.d0)}<small>${clock(sched.eta(p.d), p.d)}</small>`, [esc(p.town ?? ''), p.kind === 'rest' ? (p.noToilets ? 'parking only' : 'rest area') : '', p.mile && p.mile !== 'NA' && esc(/^\d/.test(p.mile) ? `mile ${p.mile}` : p.mile), p.unsure && 'check which side', hrs(p), wx(p, sched.eta(p.d))].filter(Boolean).join(' · '))).join('')
-      + (list.length > S.more ? '<button class="wide" id="more">Show more</button>' : !list.length && !spots.length && !S.poiState && !['sight', 'fav'].includes(S.kind) ? '<p class="dim">None found.</p>' : '')
+      + list.slice(0, Math.min(S.more, good)).map((p, i) => poiRow(p, i)).join('')
+      + (good > S.more ? '<button class="wide" id="more">Show more</button>' : !list.length && !spots.length && !S.poiState && !['sight', 'fav'].includes(S.kind) ? '<p class="dim">None found.</p>' : '')
+      // Never hidden: a place you don't like still beats running out of gas.
+      + (list.length > good ? `<h3>If you need one: places you don't like</h3>${list.slice(good, good + 15).map((p, k) => poiRow(p, good + k)).join('')}` : '')
       + `<p class="dim"><small>Places that will be closed when you arrive are left out${holidayAt(now()) ? ', but holiday hours can differ, so call ahead' : ''}. Rest areas on the other side of the highway are left out. Closures and time limits for overnight parking aren't shown, so check the signs.</small></p>`;
     box.querySelectorAll('[data-on]').forEach(c => c.onchange = () => { mine[+c.dataset.on].on = c.checked; c.blur(); applyStops(); });
     box.querySelectorAll('[data-mine]').forEach(b => b.onclick = () => openStop(mine[+b.dataset.mine]));
@@ -785,7 +788,7 @@ const TABS = {
   quick(box) {
     const q = S.quick; if (!q) return;
     $('sheetTitle').textContent = { gas: 'Gas ahead', break: 'Places to stop ahead', food: 'Food ahead' }[q.kind];
-    box.innerHTML = q.list.map((p, i) => `<button class="big" data-q="${i}"><i>${stopIcon(p)}</i><span><b>${esc(p.name)}</b><small>${esc(p.town ?? '')}${p.off > 500 ? ` · ${(p.off / MI).toFixed(1)} mi off the road` : ''}${p.kind === 'rest' ? '' : `<br>${esc(hoursAt(p, S.plan.sched.eta(p.d)).text)}`}</small></span><em>${miles(p.d - S.d)}</em></button>`).join('')
+    box.innerHTML = q.list.map((p, i) => `<button class="big" data-q="${i}"><i>${stopIcon(p)}</i><span><b>${mark(p)}${esc(p.name)}</b><small>${esc(p.town ?? '')}${p.off > 500 ? ` · ${(p.off / MI).toFixed(1)} mi off the road` : ''}${p.kind === 'rest' ? '' : `<br>${esc(hoursAt(p, S.plan.sched.eta(p.d)).text)}`}</small></span><em>${miles(p.d - S.d)}</em></button>`).join('')
       + (q.busy ? '<p class="dim">Looking for more…</p>' : q.list.length ? '' : `<p>${esc(q.error ?? 'Nothing listed as open in the next 60 miles.')}</p>`);
     box.querySelectorAll('[data-q]').forEach(b => b.onclick = () => takeStop(q.list[+b.dataset.q], q.kind));
   },
@@ -1639,7 +1642,7 @@ async function quick(kind) {
   const r = route(), q = S.quick = { kind, list: [], busy: kind !== 'break' }, from = S.d + Math.max(600, (S.gps?.speed ?? 0) * 40); // enough room to take the exit
   const eta = p => S.plan.sched.eta(p.d), rank = p => hoursAt(p, eta(p)).open === null && atNight(eta(p), p.d) ? 1 : 0; // unlisted hours go last at night
   const pois = S.pois.filter(p => p.d > from && hoursAt(p, eta(p)).open !== false), first = (k, n) => pois.filter(p => p.kind === k).slice(0, n);
-  q.list = (kind === 'break' ? [...first('rest', 2), ...first('truck', 2)] : kind === 'gas' ? first('truck', 2) : []).sort((a, b) => a.d - b.d);
+  q.list = (kind === 'break' ? [...first('rest', 2), ...first('truck', 2)] : kind === 'gas' ? [...new Set([...first('truck', 2), ...pois.filter(p => p.kind === 'truck' && !L.dodge(places, p, 'gas')).slice(0, 1)])] : []).sort((a, b) => a.d - b.d);
   S.open = null; S.tab = 'quick'; $('sheet').hidden = false; renderTab(); renderButtons();
   if (!q.busy) return;
   try {
