@@ -53,6 +53,8 @@ All optional, and off until turned on in Setup. All nationwide.
 
 Idaho publishes a map layer of its highway history signs, with titles, positions, status and the full wording: `HistoricalMarkerSigns_ViewLayer` on ArcGIS, 317 records, 280 marked active (checked 2026-12). It states no license, so ask the Idaho Transportation Department before copying the wording. OpenStreetMap has some markers with an `inscription` tag, but coverage is thin and many are plaques. No national open set has been found yet. The plan is to use markers as a list of places and subjects, and write a story for each.
 
+Packs from local storytellers: see `story-packs.md`.
+
 ### Signed viewpoints and markers (started)
 
 Of 166 viewpoints found along the St. Louis to Portland trip, one scored high enough for an alert, because most have no name in OpenStreetMap. A road sign is good evidence that a place is worth a stop.
