@@ -21,6 +21,8 @@ import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
 import { parseMeta, parseOregon } from './lib/oregon.js';
 import { missingFrom } from './lib/chains.js';
+import { gather } from './lib/wildlife.js';
+import { gameRisk, hotStretches } from './public/wildlife.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
 
 const gzip = promisify(gz), ROOT = import.meta.dirname;
@@ -791,6 +793,14 @@ async function apiDays(b) {
   else if (b.do === 'clear') { days.list = []; days.cur = 0; days.name = ''; }
   await writeAtomic(DAYS, JSON.stringify(days)); plotted = null; return { ...await dayView(), id: days.list.at(-1)?.id };
 }
+// ---- where animals get hit: starts from the copy that ships with the app, then checks the states once a month ----
+const WILD = path.join(DATA, 'wildlife.json'); let wildData = null;
+async function wildlife() { return wildData ??= JSON.parse(await readFile(WILD, 'utf8').catch(() => readFile(path.join(ROOT, 'public/wildlife.json'), 'utf8'))); }
+async function refreshWildlife() {
+  try { const old = await wildlife(); if (Date.now() - old.at < 30 * 86400e3) return; const j = await gather(old); if (j.failed.length === Object.keys(j.states).length) throw new Error('no state answered'); await writeAtomic(WILD, JSON.stringify(j)); wildData = j; console.log(new Date().toLocaleTimeString(), 'wildlife data checked', j.failed.length ? `(missed ${j.failed.join()})` : ''); }
+  catch (e) { console.warn('wildlife', e.message); }
+}
+setTimeout(refreshWildlife, 120e3).unref(); setInterval(refreshWildlife, 86400e3).unref();
 const LONG = path.join(DATA, 'outlook.json'), longWx = new Map(JSON.parse(await readFile(LONG, 'utf8').catch(() => '[]')).filter(([, v]) => now() - v.at < 2 * 86400));
 async function apiOutlook(b) {
   const trip = b.id ? findSaved(b.id)?.trip : template(JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null'))); if (!trip) throw new HttpError(404, 'That trip is gone');
@@ -803,7 +813,8 @@ async function apiOutlook(b) {
   for (let i = 0; i < need.length && !error; i += 20) await Promise.all([need.slice(i, i + 10), need.slice(i + 10, i + 20)].filter(x => x.length).map(ask)).catch(e => { error = e.upstream === 429 ? 'The weather service is limiting requests' : 'Can\'t reach the weather service'; });
   if (need.length && !error) { for (const [k, v] of longWx) if (now() - v.at > 2 * 86400) longWx.delete(k); await writeAtomic(LONG, JSON.stringify([...longWx])); }
   const have = pts.map(p => ({ ...p, wx: longWx.get(wxKey(p)), town: townNear(p.lon, p.lat) })); if (have.some(p => !p.wx)) throw new HttpError(502, error ?? 'No long-range forecast right now');
-  return { now: now(), at: Math.min(...have.map(p => p.wx.at)), error, off: have[0].wx.off, arriveOff: have.at(-1).wx.off, slots: outlook(trip.route, have, { from: now(), pace: num(b.pace ?? 1, 0.5, 2, 'pace'), stops: trip.stops.filter(s => s.on).map(s => ({ d: s.d, sec: s.sec, ...(s.wake != null && { wake: { h: s.wake, off: offAt(have, s.d) } }) })) }) };
+  const hot = await wildlife().then(j => hotStretches(trip.route, j, now()), () => null);
+  return { now: now(), at: Math.min(...have.map(p => p.wx.at)), error, off: have[0].wx.off, arriveOff: have.at(-1).wx.off, slots: outlook(trip.route, have, { from: now(), extra: hot && (sched => gameRisk(hot, sched)), pace: num(b.pace ?? 1, 0.5, 2, 'pace'), stops: trip.stops.filter(s => s.on).map(s => ({ d: s.d, sec: s.sec, ...(s.wake != null && { wake: { h: s.wake, off: offAt(have, s.d) } }) })) }) };
 }
 // ---- fuel log. Photos are read by this Mac's own text recognition: nothing leaves the laptop. ----
 const FUEL = path.join(DATA, 'fuel.json'), PHOTOS = path.join(DATA, 'fuel'), fuel = { trip: '', list: [], ...JSON.parse(await readFile(FUEL, 'utf8').catch(() => '{}')) };
@@ -876,6 +887,7 @@ async function handle(req, url) {
     default: throw new HttpError(404, 'Not found');
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') throw new HttpError(405, 'Method not allowed');
+  if (p === '/api/wildlife') return wildlife();
   switch (p) {
     case '/api/trip': return JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null'));
     case '/api/radar': return apiRadar();

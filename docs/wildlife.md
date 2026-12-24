@@ -1,4 +1,4 @@
-# Wildlife alerts (researched December 24, 2026; not built)
+# Wildlife alerts (built December 24, 2026)
 
 **Idea:** warn about deer, elk and pronghorn only where they are often hit, and only at the hours and in the season when that happens.
 
@@ -6,10 +6,10 @@
 
 | State | Source | Records | Notes |
 |---|---|---|---|
-| Oregon | ODOT `WildlifeCollisions_Statewide_2015_2019` (ArcGIS) | 32,796 | Point, date, animal. Also a density line layer. A 2019-2023 map exists as a PDF. |
-| Idaho | Fish and Game `Roadkill_Observations` (layer 1) | 70,874 | Species, date, location; still updated. Goes back to the 1970s, and some dates are wrong. |
-| Montana | MDT `Animal_Carcass` | 62,422 | Date, animal, location. |
-| Wyoming | WYDOT `Roadkill_Reports` | 6,813 | From 511 reports. |
+| Oregon | ODOT `transgis/catalog/MapServer/193` | 104,528 | 2009 to 2025, added to about once a year. Paging is broken, so fetch it a year at a time. |
+| Idaho | Fish and Game `Roadkill_Observations` (layer 1) | 70,874 | Species, date, location; about 2,200 new a year, newest November 2026. Goes back to the 1970s, and some dates are wrong. |
+| Montana | MDT `Animal_Carcass` | 62,422 | Updated daily; about 90 new a week. |
+| Wyoming | WYDOT `Roadkill_Reports` | 6,813 | From 511 reports; nothing since July 2025. |
 
 Missouri, Illinois and Tennessee also have public layers. USGS and Utah publish migration corridors. No license is stated on the Oregon, Idaho, Wyoming or Montana layers: check before sharing the app.
 
@@ -19,11 +19,14 @@ OpenStreetMap has about 23,000 animal crossing tags worldwide, but none in a box
 
 The records carry dates but rarely a usable time. Time of day comes from research: a study of about 1 million collisions in 23 states found them 14 times more frequent two hours after sunset than two hours before (Cunningham et al. 2022, Current Biology). Month comes from each state's own records: on I-84, Oregon peaks in June and November, Idaho in December and January.
 
-## Plan
+## How it works
 
-1. Build a small file of hot stretches per state (like `borders.json`), so it works offline.
-2. Score each stretch by collisions per mile in that season; alert only on the worst ones.
-3. Speak only from about sunset to 3 hours after, and from 1.5 hours before sunrise to sunrise. Use the time you will arrive there.
-4. One call per stretch, naming the animal and how long it lasts. Off in Setup.
+1. `tools/make-wildlife.mjs` boils the last ten years down to small map squares in `public/wildlife.json`, which ships with the app and works offline.
+2. The server checks each state's record count once a month and downloads again only what changed, into `data/wildlife.json`.
+3. `public/wildlife.js` matches squares to the route. A stretch counts when its pace for this time of year reaches the state's own busiest tenth.
+4. One spoken call per stretch, from sunset to 3 hours after and in the 1.5 hours before sunrise. The Ahead list shows them at the time you'd arrive.
+5. Leaving times, stop lengths and the two-week comparison add this risk to the weather's.
+
+Not yet: comparing routes by wildlife, the multi-day planner, cattle and open range, more states.
 
 Limits: counts depend on who reports, busy roads collect more, and a quiet stretch isn't proof of safety.
