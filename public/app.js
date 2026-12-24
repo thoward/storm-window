@@ -1221,7 +1221,7 @@ async function loadFuel() {
 setInterval(() => { if (fuelQ.length) loadFuel(); }, 60e3);
 /** What the odometer should say now, from the last logged reading plus the miles driven since. */
 const expectOdo = () => { const e = S.fuel?.list.filter(x => x.odo && x.gps).sort((a, b) => b.t - a.t)[0], m = e && used.odoM - e.gps.m; return e && m >= 0 ? Math.round(e.odo + m / MI) : null; };
-// The phone reads photos too, with the same reader any host can use. It loads only when the laptop isn't sure, since a phone short on memory closes the page, and lets go of its memory after a while.
+// The phone reads photos too, with the same reader any host can use. It loads only when the laptop found nothing, since a phone short on memory closes the page, and lets go of its memory after a while.
 let reader = null, readerIdle = null, readerId = 0; const reads = new Map();
 function onPhone(im, kind) {
   clearTimeout(readerIdle); readerIdle = setTimeout(() => { reader?.terminate(); reader = null; for (const f of reads.values()) f({ error: 'closed' }); reads.clear(); }, 180e3);
@@ -1243,18 +1243,21 @@ async function shoot(f, kind) {
   try { cam = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }); if (done) return cam.getTracks().forEach(t => t.stop()); v.srcObject = cam; v.play().catch(() => {}); }
   catch (x) { if (done) return; e.querySelector('p').textContent = x.name === 'NotAllowedError' ? 'The camera is blocked for this page. Allow it in the browser\'s site settings, or use the camera app.' : 'Can\'t open the camera here. Use the camera app instead.'; }
 }
+/** A phone photo can be 50 megapixels, 200 MB once opened. Ask for a small copy from the start. */
+async function shrunk(file) { try { const b = await createImageBitmap(file, { resizeWidth: 1500, resizeQuality: 'high' }); if (b.height <= 3000) return b; b.close(); } catch {} return createImageBitmap(file); }
 async function snap(f, kind, file) {
   const say2 = t => { f.note = t; const n = $('snapNote'); if (n) n.textContent = t; }, old = now() - file.lastModified / 1000 > 1800; say2('Reading the photo…');
   // Never pull the keyboard away from someone typing: just update the other boxes.
   const redraw = () => { if (S.tab !== 'fuel' || S.fill !== f) return; const on = document.activeElement; if (!on?.matches('#sheet input, #sheet select')) return renderTab(); say2(f.note); document.querySelectorAll('#sheet [data-f]').forEach(i => { if (i !== on) i.value = f[i.dataset.f] ?? ''; }); };
   if (old) f.t = file.lastModified / 1000;
   try {
-    const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, c.width, c.height); const px = g.getImageData(0, 0, c.width, c.height); bmp.close();
+    const bmp = await shrunk(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, c.width, c.height); const px = g.getImageData(0, 0, c.width, c.height); bmp.close();
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)), ex = old ? null : expectOdo(), r = await fetch(`/api/photo?kind=${kind}${ex ? `&expect=${ex}` : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout(150e3) }), j = await r.json(); if (!r.ok) throw new Error(j.error);
     // Both readers' findings are weighed together; either one is enough.
     f.photos.push(j.id); f[kind === 'odo' ? 'odoPic' : 'pump'] = true;
     const mineOnly = kind === 'odo' ? ['odo'] : ['gal', 'price', 'total'], was = () => JSON.stringify(mineOnly.map(x => f[x])); if (!j.failed) { for (const x of mineOnly) if (j[x]) f[x] = j[x]; f.note = 'Double-checking…'; redraw(); }
-    const before = was(), m = !j.failed && j.sure ? { items: [], ms: 0 } : await within(onPhone({ data: px.data, w: c.width, h: c.height }, kind), 60e3); console.log('[reader]', kind, m.error ?? `${m.items.length} found in ${m.ms} ms`); if (was() !== before) { f.note = 'Kept the numbers you typed.'; return redraw(); }
+    const before = was(), none = j.failed || !mineOnly.some(x => j[x]); if (none) keepDraft(true); // the photo is safe on the laptop by now, whatever happens next
+    const m = !none ? { items: [], ms: 0 } : await within(onPhone({ data: px.data, w: c.width, h: c.height }, kind), 60e3); console.log('[reader]', kind, m.error ?? `${m.items.length} found in ${m.ms} ms`); if (was() !== before) { f.note = 'Kept the numbers you typed.'; return redraw(); }
     if (m.items?.length) { const all = [...(j.items ?? []), ...m.items]; delete j.failed; Object.assign(j, { far: false, mended: false, worked: null }, kind === 'odo' ? F.parseOdo(all, ex) : F.parsePump(all)); }
     if (j.failed) f.note = 'Photo kept, but it couldn\'t be read. Type the numbers in.';
     else if (kind === 'odo') { if (j.odo) f.odo = j.odo; f.note = !j.odo ? 'Couldn\'t find the odometer in that photo. Type it in, or try closer.' : j.far ? `That's far from the ${ex.toLocaleString()} I expected. Please check it.` : j.mended ? 'One digit was unclear, so I went by the miles you\'ve driven. Please check it.' : j.sure ? `Read ${j.odo.toLocaleString()}, which fits the miles you've driven.` : 'Check that the odometer is right.'; }
