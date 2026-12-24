@@ -867,7 +867,7 @@ async function apiPhoto(req, q) {
 const SHARES = path.join(DATA, 'shares.json');
 const book = shares({ file: SHARES, load: JSON.parse(await readFile(SHARES, 'utf8').catch(() => '{}')), save: async (f, d) => { await writeAtomic(f, d); await chmod(f, 0o600); }, townOf: townNear });
 const SHARE_PORT = +(process.env.SHARE_PORT ?? (PORT ? PORT + 3 : 0));
-export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear, q => apiSearch(q), b => apiRoute(b), (z, x, y) => radarTile('nexrad-n0q-900913', z, x, y), dayPlan, id => days.list.find(d => d.id === id)?.trip.route).listen(SHARE_PORT, '127.0.0.1');
+export const shareHttp = shareServer(book, ROOT, async () => JSON.parse(await readFile(TRIP, 'utf8').catch(() => 'null')), townNear, q => apiSearch(q), b => apiRoute(b), (z, x, y) => radarTile('nexrad-n0q-900913', z, x, y), dayPlan, id => days.list.find(d => d.id === id)?.trip.route, q => apiWhere(q)).listen(SHARE_PORT, '127.0.0.1');
 shareHttp.on('error', e => console.warn('Sharing is off:', e.message));
 const shareView = () => ({ ...book.view(), base: process.env.SHARE_URL ?? null });
 async function body(req) {

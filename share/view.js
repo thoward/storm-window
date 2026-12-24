@@ -72,8 +72,29 @@ function trip() {
   const top = $('trip').scrollTop; $('list').replaceChildren(...out); $('trip').scrollTop = top;
 }
 $('key').append('Road colors:', ...[['clear', COLOR[0]], ['minor', COLOR[1]], ['slow down', COLOR[2]], ['hazardous', COLOR[3]], ['severe', COLOR[4]], ['driven', GRAY]].flatMap(([t, c]) => { const i = document.createElement('i'); i.style.background = c; return [i, t]; }), '. Times are in your time zone.');
-const tab = t => { $('trip').hidden = !t; $('chat').hidden = t; $('tTrip').setAttribute('aria-pressed', t); $('tChat').setAttribute('aria-pressed', !t); if (!t) $('msgs').scrollTop = 1e9; };
-$('tTrip').onclick = () => tab(true); $('tChat').onclick = () => tab(false);
+const tab = t => { for (const [sec, btn] of [['chat', 'tChat'], ['trip', 'tTrip'], ['place', 'tPlace']]) { $(sec).hidden = sec !== t; $(btn).setAttribute('aria-pressed', sec === t); } if (t === 'chat') $('msgs').scrollTop = 1e9; if (t === 'place') lookAround(); };
+$('tTrip').onclick = () => tab('trip'); $('tChat').onclick = () => tab('chat'); $('tPlace').onclick = () => tab('place'); $('again').onclick = () => lookAround();
+/** County, land and history where they are now. Everything is put in as text, never as markup. */
+let looking = false;
+async function lookAround() {
+  if (looking) return; looking = true; const box = $('about'), put = (n, big, ...small) => { const d = document.createElement('div'), b = document.createElement('small'), e = document.createElement('b'); b.textContent = n; e.append(...[big].flat()); d.append(b, e); for (const s of small.filter(Boolean)) { const p = document.createElement('p'); p.append(...[s].flat()); d.append(p); } box.append(d); };
+  const link = (u, t) => { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = t; return a; }, wiki = t => link(`https://en.wikipedia.org/w/index.php?${new URLSearchParams({ search: t.replace(/,.*$/, '') })}`, t);
+  if (!box.firstChild) box.textContent = 'Looking…'; $('again').textContent = 'Looking…';
+  try {
+    const r = await fetch(`${base}/where`), v = await r.json(); if (!r.ok) throw new Error(v.error); box.textContent = '';
+    if (v.area) put('Roughly where they are', v.town ? `Near ${v.town}` : v.state ?? 'Somewhere along the way', 'They\'re stopped, and this link shows only the general area.');
+    else {
+      put('Where they are', v.city ? `${v.city}, ${v.state ?? ''}` : v.town ? `Near ${v.town}` : v.state ?? 'Somewhere along the way', [v.county, v.state, 'United States'].filter(Boolean).join(', '));
+      if (v.reservation) put('Reservation', v.reservation, 'This land is governed by a tribal nation, with its own laws.');
+      if (v.land && !['UND', 'PVT', 'BIA'].includes(v.land.code)) put('Public land', v.land.name);
+    }
+    const names = [...new Set(v.history.flatMap(h => h.tribes))];
+    if (names.length) put('Tribes who ceded this land', names.flatMap((t, i) => i ? ['; ', wiki(t)] : [wiki(t)]), ...v.history.filter(h => h.year || h.link).map(h => [h.year ? `Ceded in ${h.year}. ` : '', ...(/^https:\/\//.test(h.link ?? '') ? [link(h.link, 'Read the treaty record')] : [])]), ['These are US government records, which leave out many peoples. ', link('https://native-land.ca/', 'Native Land'), ' maps whose homelands overlap here.']);
+    else put('Native history', ['See whose homelands these are at ', link('https://native-land.ca/', 'Native Land')], v.failed?.includes('history') ? 'The government records didn\'t answer just now.' : 'Government treaty records don\'t cover this spot.');
+    if (now() - v.t > 600) put('Last seen', clock(v.t));
+  } catch (e) { box.textContent = e.message && !/fetch|JSON/i.test(e.message) ? `${e.message}.` : 'Can\'t look this up right now.'; }
+  finally { looking = false; $('again').textContent = 'Look again'; }
+}
 function car() {
   if (!here) return; const kind = here.area ? 'area' : 'car';
   if (mark?.kind !== kind) { mark?.m.remove(); const e = document.createElement('div'); e.className = kind; if (kind === 'car') e.innerHTML = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#fff"/><path d="M17 5 26 27 17 22 8 27z" fill="#0b6b53"/></svg>'; mark = { kind, m: new maplibregl.Marker({ element: e, rotationAlignment: 'map' }).setLngLat([here.lon, here.lat]).addTo(map) }; }
@@ -121,7 +142,7 @@ function choose(p) {
   });
   $('pOff').textContent = 'Checking the drive…';
 }
-function panel(open) { if (open) before = follow; follow = open ? false : before; $('tip').hidden = !open; $('tabs').hidden = open; tab(false); $('chat').hidden = open; choose(null); $('found').replaceChildren(); $('q').value = $('pNote').value = ''; $('tipNote').textContent = 'Search, or tap a spot on the map.'; }
+function panel(open) { if (open) before = follow; follow = open ? false : before; $('tip').hidden = !open; $('tabs').hidden = open; tab('chat'); $('chat').hidden = open; choose(null); $('found').replaceChildren(); $('q').value = $('pNote').value = ''; $('tipNote').textContent = 'Search, or tap a spot on the map.'; }
 $('suggest').onclick = () => panel(true); $('tipX').onclick = () => panel(false);
 map.on('click', e => { if ($('tip').hidden) return; const c = e.lngLat.wrap(); choose({ lon: c.lng, lat: c.lat }); $('pName').focus(); });
 $('find').onsubmit = async e => {

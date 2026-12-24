@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { keepStops } from '../lib/plan.js';
 import assert from 'node:assert/strict';
-import { shares, shareServer, blur, publicRoute, cleanHere, cleanTip, offRoute, detourMin } from '../lib/share.js';
+import { shares, shareServer, blur, publicRoute, cleanHere, cleanTip, offRoute, detourMin, about } from '../lib/share.js';
 const now = () => Date.now() / 1000, town = () => 'Laramie, WY', fix = { lon: -105.59123, lat: 41.31456, moving: true, arrive: now() + 9000, left: 1e5, next: [{ kind: 'gas', town: 'Rawlins', at: now(), name: 'Exact Lot 7' }], secret: 'x', speed: 40 };
 const book = () => shares({ file: '', load: {}, save: async () => {}, townOf: town }), ROOT = new URL('..', import.meta.url).pathname;
 test('only listed fields are shared, and never speed', () => { const h = cleanHere(fix); assert.ok(!('secret' in h) && !('speed' in h) && !('name' in h.next[0])); assert.equal(cleanHere({ lon: 'a', lat: 1 }), null); });
@@ -80,4 +80,14 @@ test('each link has its own choices, and new ones start from the last', async ()
 test('watching: on while the page is open, off at once when it closes, back if it is open elsewhere', async () => {
   const b = book(); await b.change({ do: 'add', who: 'Sam' }); await b.change({ do: 'add', who: 'Alex' }); const s = b.find(b.view().list[0].token), on = () => b.view().list.map(x => x.on);
   assert.deepEqual(on(), [false, false]); b.state(s, 0); assert.deepEqual(on(), [true, false]); b.bye(s); assert.deepEqual(on(), [false, false]); b.state(s, 0); assert.deepEqual(on(), [true, false]); s.seen -= 60; assert.deepEqual(on(), [false, false]);
+});
+test('where they are: looked up from the spot the link shows, and vague when parked', async () => {
+  const asked = [], full = { state: 'Wyoming', county: 'Albany County', city: 'Laramie', town: 'Laramie, WY', reservation: null, land: { code: 'BLM', name: 'BLM', unit: 'x' }, history: [{ tribes: ['A'], year: 1868, link: null }], failed: [] }, look = async q => { asked.push(q); return full; };
+  const b = book(); await b.change({ do: 'add', who: 'Sam', exact: false }); b.here({ ...fix, moving: false }); const tk = b.view().list[0].token;
+  const srv = shareServer(b, ROOT, async () => null, town, null, null, null, null, null, look).listen(0, '127.0.0.1'); await new Promise(r => srv.once('listening', r)); const u = `http://127.0.0.1:${srv.address().port}/s/${tk}/where?lon=1&lat=2`;
+  try {
+    const v = await (await fetch(u)).json(); assert.deepEqual(asked, [{ lon: -105.6, lat: 41.3 }]); assert.equal(v.area, true); for (const k of ['city', 'county', 'land', 'reservation', 'lon']) assert.ok(!(k in v), k); assert.equal(v.history[0].year, 1868);
+    assert.equal((await fetch(u)).status, 429); assert.equal((await fetch(u, { method: 'POST' })).status, 405);
+  } finally { srv.close(); srv.closeAllConnections(); }
+  const w = await about({ ...fix, area: false, t: 1 }, look); assert.equal(w.county, 'Albany County'); assert.equal(await about(null, look), null);
 });
