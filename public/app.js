@@ -686,12 +686,12 @@ const TABS = {
     if (!S.plan) return void (box.innerHTML = '<p>Plan a trip first.</p>');
     const { zones, sched, pts } = S.plan, items = zones.map(z => ({ t: z.from.t, z }));
     sched.rests.forEach(n => items.push({ t: n.from + 0.5, n }));
-    wild.list.forEach(g => { if (g.end > sched.d0) { const t = sched.eta(Math.max(g.d, sched.d0)), a = W.active(g.lat, g.lon, t); if (W.peakTime(a)) items.push({ t, g, a }); } });
+    wild.list.forEach(g => { if (g.end > sched.d0) { const t = sched.eta(Math.max(g.d, sched.d0)); if (W.score(g, t) >= W.ALERT) items.push({ t, g }); } });
     items.sort((a, b) => a.t - b.t);
     const seen = new Map(); pts.forEach(p => p.active.forEach(a => { const o = seen.get(a.name) ?? { a, first: p, n: 0 }; o.last = p; o.n++; seen.set(a.name, o); }));
     box.innerHTML = (seen.size ? '<h3>National Weather Service alerts when you arrive</h3>' + [...seen.values()].map(({ a, first, last }) => `<div class="row s${P.alertLevel(a)}"><span class="bar"></span><span class="grow"><b>${esc(a.name)}</b><small>${esc(first.town ?? '')}${last.town !== first.town ? ` to ${esc(last.town ?? '')}` : ''}, from ${clock(first.t, first.d)}</small></span></div>`).join('') + '<h3>Along the way</h3>' : '')
-      + items.map(({ z, n, g, a, t }) => g
-        ? `<div class="row s1"><span class="bar"></span><span class="ic">${g.icon}</span><span class="grow"><b>${g.kind}</b><small>${esc(townAt((g.d + g.end) / 2))} · ${miles(g.end - Math.max(g.d, sched.d0))} where they're often hit · mostly in the dark</small></span><span class="t">${clock(t, g.d)}</span></div>`
+      + items.map(({ z, n, g, t }) => g
+        ? `<div class="row s1"><span class="bar"></span><span class="ic">🦌</span><span class="grow"><b>Watch for animals</b><small>${esc(townAt((g.d + g.end) / 2))} · ${miles(g.end - Math.max(g.d, sched.d0))} where they're often hit · ${W.why(g, t).replace('this is ', '')}</small></span><span class="t">${clock(t, g.d)}</span></div>`
         : n
         ? `<div class="row"><span class="bar"></span><span class="ic">${n.ref ? stopIcon(n.ref) : '⏸'}</span><span class="grow"><b>${esc(n.ref?.name ?? 'Wait')}</b><small>${esc(townAt(n.d))} · stopped ${span(n.sec)}</small></span><span class="t">${clock(n.from, n.d)}<small>to ${clock(n.to, n.d)}</small></span></div>`
         : `<button class="row s${z.sev}" data-t="${z.from.t}"><span class="bar"></span><span class="ic">${z.icon}</span><span class="grow"><b>${esc(z.label)}</b><small>${esc(z.from.town ?? '')} · ${miles(z.toD - z.from.d)}${describe(z.from) ? ' · ' + describe(z.from) : ''}${z.from.w?.also.length ? ' · ' + esc(z.from.w.also.join(', ').toLowerCase()) : ''}</small></span><span class="t">${clock(z.from.t, z.from.d)}</span></button>`).join('')
@@ -753,7 +753,7 @@ const TABS = {
     const good = list.filter(x => x.unknown < 1), best = (good.length ? good : list).reduce((a, b) => b.sum + (b.start - t0) / 3600 * 0.05 < a.sum + (a.start - t0) / 3600 * 0.05 ? b : a);
     const sched = P.schedule(r, options({ noHold: true })), pts = P.alongRoute(S.samples, sched), mine = { start: cur, arrive: sched.arrive, ...P.risk(pts, sched, Infinity, 'sev'), game: W.gameRisk(wild.list, sched).sec };
     const sel = list.reduce((a, b) => Math.abs(b.start - cur) < Math.abs(a.start - cur) ? b : a);
-    const worst = x => x.unknown >= 1 ? 'Too far ahead for a forecast' : `Worst: ${P.SEV[x.peak].toLowerCase()}${x.bad > 0.1 ? `, about ${span(x.bad * 3600)} of it slow or hazardous` : ''}${x.game > 300 ? `. 🦌 About ${span(x.game)} in the dark where deer or elk are often hit` : ''}`;
+    const worst = x => x.unknown >= 1 ? 'Too far ahead for a forecast' : `Worst: ${P.SEV[x.peak].toLowerCase()}${x.bad > 0.1 ? `, about ${span(x.bad * 3600)} of it slow or hazardous` : ''}${x.game > 300 ? `. 🦌 About ${span(x.game)} where animals are often hit, at a bad time` : ''}`;
     const line = x => `${x === list[0] ? 'Leave now' : `Leave ${clock(x.start, 0)}`}, arrive ${clock(x.arrive, r.dist)}. ${worst(x)}.`;
     const sun = [['First light', P.nextSunUp(lat, lon, t0, -6)], ['Sunrise', P.nextSunUp(lat, lon, t0)]].filter(x => x[1]);
     const local = t => new Date((t + off) * 1000).toISOString().slice(0, 16), on = t => Math.abs(cur - t) < 90;
@@ -909,7 +909,7 @@ const TABS = {
     box.innerHTML = `
       <label class="f">Miles on a full tank<select data-s="tank">${[150, 180, 200, 215, 230, 260, 300, 350, 400].map(v => `<option ${v === S.set.tank ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
       <label class="f">Speed limit changes<select data-s="limitCalls">${[[1, 'Announce big changes'], [2, 'Only when it drops'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.limitCalls ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label class="f">Deer and elk alerts<select data-s="game">${[[1, 'After dark, where they\'re often hit'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Animal alerts<select data-s="game">${[[1, 'At the worst places and times'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.game ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">State lines<select data-s="borders">${[[1, 'Announce and celebrate'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.borders ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Speeding chime<select data-s="chime">${[[0, 'Off'], [5, '5 mph over'], [10, '10 mph over'], [15, '15 mph over']].map(([v, l]) => `<option value="${v}" ${v === S.set.chime ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Quiet lead-in for Bluetooth<select data-s="lead">${[[0, 'Off'], [500, '0.5 seconds'], [800, '0.8 seconds'], [1200, '1.2 seconds'], [1800, '1.8 seconds'], [2500, '2.5 seconds']].map(([v, l]) => `<option value="${v}" ${v === +S.set.lead ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1216,11 +1216,11 @@ function lookDetail(box, k) {
     box.innerHTML = `${back}${best ? `<p><b>Best day: ${T(best.best.t).date}, leaving about ${T(best.best.t).time}.</b><br>${mood(best.best)}: ${esc(why(best.best))}; ${TRUST[O.trust(best.best, j.now)]}.${near.length ? ` About as good: ${near.slice(0, 4).map(d => T(d.best.t).date).join('; ')}${near.length > 4 ? `, and ${near.length - 4} more` : ''}.` : ''}</p>` : '<p>No leaving times to show. Try a wider range of hours.</p>'}
       <div class="go">Leave between <select id="goFrom" aria-label="Earliest leaving time">${hrs(a)}</select> and <select id="goTo" aria-label="Latest leaving time">${hrs(b)}</select></div>
       ${days.map(d => { const s = d.best; return `<button class="row s${s.peak}" data-day="${d.day}" aria-expanded="${d === sel}"><span class="bar"></span><span class="grow"><b>${T(s.t).date}${d === best ? ' ★' : ''}</b><small>${mood(s)}, leaving ${T(s.t).time}: ${esc(why(s))}<br>${TRUST[O.trust(s, j.now)]}</small><i class="meter"><i style="width:${Math.max(2, s.sum / max * 100)}%"></i></i></span></button>${d === sel ? dayHours(d) : ''}`; }).join('')}
-      <p class="dim"><small>Counts wind, snow, rain, ice, visibility and wildlife after dark where you'd be each hour, stops included. Longer bars mean more risk. Past about 5 days, trust the overall pattern more than the details, and check again closer to the day. Weather Service alerts and road closures aren't in this.${j.error ? ` ${esc(j.error)}, so this is from ${span(now() - j.at)} ago.` : ''}</small></p>${foot}`;
+      <p class="dim"><small>Counts wind, snow, rain, ice, visibility and wildlife where you'd be each hour, stops included. Longer bars mean more risk. Past about 5 days, trust the overall pattern more than the details, and check again closer to the day. Weather Service alerts and road closures aren't in this.${j.error ? ` ${esc(j.error)}, so this is from ${span(now() - j.at)} ago.` : ''}</small></p>${foot}`;
     function dayHours(d) {
       const pick = d.slots.find(s => s.t === k.t) ?? d.best, top = Math.max(6, ...d.slots.map(s => s.sum));
       return `<div class="day"><div class="bars">${d.slots.map(s => `<button data-t="${s.t}" class="s${s.peak}" aria-pressed="${s === pick}" aria-label="Leave ${T(s.t).time}: ${mood(s)}"><i style="height:${Math.max(6, s.sum / top * 100)}%"></i></button>`).join('')}</div><div class="axis"><span>${T(d.slots[0].t).time}</span><span>Risk by leaving time</span><span>${T(d.slots.at(-1).t).time}</span></div>
-        <p><b>Leave ${T(pick.t).time}, arrive ${localDay(pick.arrive, j.arriveOff).date} about ${localDay(pick.arrive, j.arriveOff).time}</b><br>${mood(pick)}: ${esc(why(pick))}.${pick.bad > 0.1 ? ` About ${span(pick.bad * 3600)} slow or hazardous.` : ''}${pick.game > 300 ? ` 🦌 About ${span(pick.game)} in the dark where deer or elk are often hit.` : ''}</p><button class="primary" id="use">Plan this trip for ${T(pick.t).date}, ${T(pick.t).time}</button></div>`;
+        <p><b>Leave ${T(pick.t).time}, arrive ${localDay(pick.arrive, j.arriveOff).date} about ${localDay(pick.arrive, j.arriveOff).time}</b><br>${mood(pick)}: ${esc(why(pick))}.${pick.bad > 0.1 ? ` About ${span(pick.bad * 3600)} slow or hazardous.` : ''}${pick.game > 300 ? ` 🦌 About ${span(pick.game)} where animals are often hit, at a bad time.` : ''}</p><button class="primary" id="use">Plan this trip for ${T(pick.t).date}, ${T(pick.t).time}</button></div>`;
     }
     box.querySelectorAll('[data-day]').forEach(x => x.onclick = () => { k.day = k.day === +x.dataset.day ? null : +x.dataset.day; k.t = null; renderTab(); });
     box.querySelectorAll('[data-t]').forEach(x => x.onclick = () => { k.t = +x.dataset.t; renderTab(); });
@@ -1951,7 +1951,7 @@ async function placeWild() {
 }
 function watchWild() {
   if (!S.set.game || S.trip.paused || !onRoute) return;
-  for (const s of wild.list) { const line = W.gameCall(s, S.d, now(), wild.said); if (line) { say(line); notice(`${s.icon} ${line}`, 12); return; } }
+  for (const s of wild.list) { const line = W.gameCall(s, S.d, now(), wild.said); if (line) { say(line); notice(`🦌 ${line}`, 12); return; } }
 }
 // ---- speed limit changes: a mile's notice of a big drop, and a word when it goes back up ----
 const limitSaid = [], TURNS = s => !['depart', 'arrive', 'continue', 'new name', 'notification'].includes(s.type);

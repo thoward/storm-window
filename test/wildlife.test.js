@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { active, gameCall, gameRisk, hotStretches, peakTime } from '../public/wildlife.js';
+import { ALERT, gameCall, gameRisk, hotStretches, hour, score } from '../public/wildlife.js';
 import { kindOf, squares } from '../lib/wildlife.js';
 import { departures, haversine } from '../lib/plan.js';
 const MI = 1609.344, at = s => Date.parse(s) / 1000;
@@ -10,23 +10,25 @@ const coords = Array.from({ length: 61 }, (_, i) => [-118.6 + i * 0.0206, 45.33]
 const route = { id: 'x', coords, cumD, cumT: cumD.map(d => d / 30), dist: cumD.at(-1), steps: [] };
 const cell = (lon, lat, deer, elk, dec) => [lon, lat, deer, elk, 0, 0, ...Array.from({ length: 12 }, (_, m) => (m === 11 ? dec : 0))];
 const quiet = Array.from({ length: 200 }, (_, i) => cell(-110, 40 + i / 100, 10, 0, 1)), data = { states: { OR: { years: 10, cells: [...quiet, ...[24, 25, 26, 27, 28, 29].map(i => cell(-118.6 + i * 0.0206, 45.331, 40, 20, 20)), cell(-118.4, 45.4, 90, 0, 90)] } } };
-test('wildlife: a hot stretch is found on the road, in its season, and named', () => {
-  const l = hotStretches(route, data, at('2026-12-24T12:00Z')); assert.equal(l.length, 1); assert.ok(l[0].d > 20 * MI && l[0].end < 34 * MI, JSON.stringify(l)); assert.equal(l[0].kind, 'Deer and elk');
+test('wildlife: a hot stretch is found on the road, in its season', () => {
+  const l = hotStretches(route, data, at('2026-12-24T12:00Z')); assert.equal(l.length, 1); assert.ok(l[0].d > 20 * MI && l[0].end < 34 * MI, JSON.stringify(l));
   assert.deepEqual(hotStretches(route, data, at('2026-06-24T12:00Z')), []); assert.deepEqual(hotStretches(route, null, 0), []);
 });
-test('wildlife: active after sunset and before sunrise', () => { // La Grande on Dec 24: sunrise 7:32 AM, sunset 4:14 PM Pacific
-  const w = s => active(45.33, -118.09, at(s)).when;
-  assert.equal(w('2026-12-24T23:30Z'), 'day'); assert.equal(w('2026-12-25T00:45Z'), 'evening'); assert.equal(w('2026-12-25T06:00Z'), 'night'); assert.equal(w('2026-12-25T14:45Z'), 'morning'); assert.ok(peakTime(active(45.33, -118.09, at('2026-12-25T01:30Z'))));
+test('wildlife: the hour after dusk is the peak', () => { // La Grande on Dec 24: sunset 4:14 PM Pacific, sunrise 7:32 AM
+  const w = s => { const h = hour(45.33, -118.09, at(s)); return `${h.when} ${h.x}`; };
+  assert.equal(w('2026-12-24T23:30Z'), 'day 0'); assert.equal(w('2026-12-25T00:30Z'), 'night 1'); assert.equal(w('2026-12-25T01:15Z'), 'peak 2'); assert.equal(w('2026-12-25T02:00Z'), 'night 1.3'); assert.equal(w('2026-12-25T06:00Z'), 'night 1'); assert.equal(w('2026-12-25T15:00Z'), 'night 1.3');
 });
-test('wildlife: one call per stretch, only at the active time', () => {
-  const [s] = hotStretches(route, data, at('2026-12-24T12:00Z')), said = new Set(), dusk = at('2026-12-25T01:00Z');
-  assert.equal(gameCall(s, s.d - 1 * MI, at('2026-12-24T20:00Z'), said), null); assert.equal(gameCall(s, s.d - 5 * MI, dusk, said), null);
-  assert.match(gameCall(s, s.d - 1 * MI, dusk, said), /^Deer and elk are often hit in the next \d+ miles/); assert.equal(gameCall(s, s.d, dusk, said), null);
-  assert.ok(gameCall(s, s.d + 2 * MI, dusk, new Set()), 'also when its time starts while you are in it'); assert.equal(gameCall(s, s.end + 1, dusk, new Set()), null);
+const [found] = hotStretches(route, data, at('2026-12-24T12:00Z')), mild = { ...found, level: 1.2 }, bad = { ...found, level: 4 }, peak = at('2026-12-25T01:15Z'), late = at('2026-12-25T06:00Z'), noon = at('2026-12-24T20:00Z');
+test('wildlife: ordinary stretches speak only at the peak, the worst all night, none by day', () => {
+  const call = (s, d, t, said = new Set()) => gameCall(s, d, t, said), near = mild.d - MI;
+  assert.match(call(mild, near, peak), /riskiest time of night/); assert.equal(call(mild, near, late), null); assert.match(call(bad, near, late), /worst stretches in the state/); assert.equal(call(bad, near, noon), null);
+  assert.match(call({ ...mild, level: 1.7 }, near, at('2026-12-25T02:00Z')), /one of the riskier times/);
+  assert.equal(call(bad, bad.d - 5 * MI, late), null); assert.ok(call(bad, bad.d + 2 * MI, late)); assert.equal(call(bad, bad.end + 1, late), null);
+  const said = new Set(); assert.ok(call(bad, near, late, said)); assert.equal(call(bad, bad.d, late, said), null, 'once');
 });
-test('wildlife: leaving times that miss the active hours score better', () => {
-  const hot = hotStretches(route, data, at('2026-12-24T12:00Z')), l = departures(route, [], { extra: s => gameRisk(hot, s) }, at('2026-12-24T18:00Z'), 12), day = l.find(x => x.start === at('2026-12-24T19:00Z')), dusk = l.find(x => x.start === at('2026-12-25T01:00Z'));
-  assert.ok(dusk.sum > day.sum * 5, `${dusk.sum} ${day.sum}`); assert.equal(day.game, 0); assert.ok(dusk.game > 300);
+test('wildlife: planning avoids bad places at bad times, not the night itself', () => {
+  const run = (s, from) => departures(route, [], { extra: x => gameRisk([s], x) }, from, 0)[0], back = 1200; // reaches the stretch about 20 minutes in
+  assert.equal(run({ ...mild, level: 1 }, late - back).sum, 0); assert.ok(run(mild, peak - back).sum > run(mild, late - back).sum * 4); assert.ok(run(mild, peak - back).game > 300); assert.equal(run(bad, noon).sum, 0); assert.ok(score(bad, late) >= ALERT);
 });
 test('wildlife: records become squares', () => {
   const t = Date.parse('2020-12-01T00:00Z'), r = squares([0, 1, 2].map(i => ({ lon: -118, lat: 45, t: t - i * 366 * 86400e3, k: i ? 0 : 1 }))); assert.equal(r.cells.length, 1); assert.deepEqual(r.cells[0].slice(2, 6), [2, 1, 0, 0]);

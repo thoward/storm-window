@@ -31,15 +31,18 @@ Missouri and Iowa record exact times, so we measured 57,289 crashes against suns
 | 1.5 hours before sunrise | 12x | 14x |
 | Hour after sunrise | 4x | 4x |
 
-So the whole night counts, not only dusk and dawn. This agrees with a national study of about 1 million collisions: 14 times more two hours after sunset than two hours before (Cunningham et al. 2022, Current Biology). Month comes from each state's own records.
+Split into half hours, there is a clear spike 30 to 90 minutes after sunset: 20 to 29 times the daytime rate, against roughly 11 to 16 for most of the evening, in every season. The hour before sunrise is a little above that. The small hours are the least certain, because few cars are out and the traffic shares are assumed.
+
+This agrees with a national study of about 1 million collisions: 14 times more two hours after sunset than two hours before (Cunningham et al. 2022, Current Biology). Month comes from each state's own records.
 
 ## How it works
 
 1. `tools/make-wildlife.mjs` boils the last ten years down to small map squares in `public/wildlife.json`, which ships with the app and works offline.
 2. The server checks each state's record count once a month and downloads again only what changed, into `data/wildlife.json`.
 3. `public/wildlife.js` matches squares to the route. A stretch counts when its pace for this time of year reaches the state's own busiest tenth.
-4. One spoken call per stretch, between sunset and sunrise. The Ahead list shows them at the time you'd arrive.
-5. Leaving times, stop lengths and the two-week comparison add this risk to the weather's.
+4. Place and time are multiplied. Place: 1 is the state's busiest tenth for the season. Time: 2 at the peak, 1.3 just after it and in the hour before sunrise, 1 the rest of the night, 0 by day. An alert needs 2, so ordinary busy stretches speak only at the peak and the very worst ones all night. Night driving by itself never triggers one.
+5. Leaving times, stop lengths and the two-week comparison add only the part above an ordinary night, so they steer around bad places at bad times and don't push you off the road after dark.
+6. It says "animals" and shows a deer, whatever the species.
 
 Not yet: comparing routes by wildlife, the multi-day planner, cattle and open range, more states.
 
