@@ -18,6 +18,7 @@ import { cleanFill, cleanPoint, parseOdo, parsePump } from './lib/fuel.js';
 import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
 import { parseMeta, parseOregon } from './lib/oregon.js';
+import { missingFrom } from './lib/chains.js';
 import { cellOf, boxOf, osmQuery, wikidataQuery, merge, score, visitTime } from './lib/sights.js';
 
 const gzip = promisify(gz), ROOT = import.meta.dirname;
@@ -383,6 +384,7 @@ async function saveOffline() {
 // ---- rest areas and truck stops along the route, from lib/stops.json and the map itself ----
 const STOPS = path.join(ROOT, 'lib/stops.json'), cell = (lon, lat) => `${Math.floor(lat * 20)},${Math.floor(lon * 20)}`;
 let stops = { mtime: 0, list: [] };
+const chains = JSON.parse(await readFile(path.join(ROOT, 'lib/chains.json'), 'utf8').catch(() => '[]')); // the chains' own lists, from tools/fetch-chains.mjs
 async function apiStops(b) {
   if (!Array.isArray(b.path) || b.path.length < 2 || b.path.length > 20000) throw new HttpError(400, 'Bad path');
   const m = (await stat(STOPS)).mtimeMs;
@@ -403,7 +405,10 @@ async function apiStops(b) {
   for (let i = 0; i < 6 && scanning && scanQueue.length; i++) await sleep(250);
   left = missing();
   const near = p => { for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) if (on.has(cell(p.lon + a / 20, p.lat + c / 20))) return true; return false; };
-  return { left: left.length, total: tiles.size, searching: scanning > 0, places: [...stops.list.filter(near), ...[...tiles].flatMap(t => scanned.get(t) ?? [])] };
+  const seen = [...tiles].flatMap(t => scanned.get(t) ?? []), trucks = seen.filter(p => p.kind === 'truck');
+  // Wait for the map to be read here first, so a place doesn't appear twice under two ids.
+  const extra = missingFrom(trucks, chains.filter(c => { const t = tileAt(c.lon, c.lat, 14).join('/'); return tiles.has(t) && scanned.has(t); }));
+  return { left: left.length, total: tiles.size, searching: scanning > 0, places: [...stops.list.filter(near), ...seen, ...extra] };
 }
 // Truck stops by name, read from the same map tiles the app draws. Each tile is read once and remembered.
 const CHAIN = /^(love'?s|pilot|flying j|ta\b|travelcenters of america|petro\b|sapp bro|little america|bosselman|buc-ee|iowa 80|one9)/i, OTHER = /truck ?stop|truck (station|plaza)|truck (&|and) travel|travel (plaza|center|stop)|^fat dogs?\b|^maveri[ck]+\b/i;
