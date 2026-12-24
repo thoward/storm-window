@@ -100,7 +100,7 @@ function asVoice(u, id = S.set.speaker) {
   const v = id && speechSynthesis.getVoices().find(v => v.voiceURI === id), ok = v && (v.localService !== false || navigator.onLine);
   if (ok) { u.voice = v; u.lang = v.lang.replace(/_/g, '-'); } else u.lang = 'en-US'; u.rate = +S.set.rate || 1; return u;
 }
-let spoken = '', spokenAt = 0;
+let spoken = '', spokenAt = 0, saidAt = 0; // saidAt: when the last announcement finished
 const sayAsked = text => { unlockAudio(); say(text, true); }; // works with Voice off too, since it was asked for
 function say(text, asked = false) {
   spoken = text; spokenAt = Date.now(); console.log('[voice]', text);
@@ -111,7 +111,7 @@ function say(text, asked = false) {
 const waiting = []; // said during the quiet lead-in, in order
 function speakWaiting() {
   for (const text of waiting.splice(0)) {
-    const u = new SpeechSynthesisUtterance(text); talking.push({ text, u }); asVoice(u); u.onstart = () => hiss(60); u.onend = u.onerror = () => { const i = talking.findIndex(x => x.u === u); if (i < 0) return; talking.splice(i, 1); soundAt = now(); if (!speechSynthesis.pending) hiss(1.5); if (reading) setTimeout(readOn, 700); };
+    const u = new SpeechSynthesisUtterance(text); talking.push({ text, u }); asVoice(u); u.onstart = () => hiss(60); u.onend = u.onerror = () => { const i = talking.findIndex(x => x.u === u); if (i < 0) return; talking.splice(i, 1); soundAt = now(); saidAt = Date.now(); if (!speechSynthesis.pending) hiss(1.5); if (reading) setTimeout(readOn, 700); };
     speechSynthesis.speak(u);
   }
 }
@@ -2230,7 +2230,7 @@ async function placeTales() {
 }
 /** Starts one when its place is near and nothing else needs your ears. */
 function watchTales() {
-  if (!S.set.stories || S.trip.paused || reading || waiting.length || window.speechSynthesis?.speaking || now() < tales.quiet || Date.now() - spokenAt < 12e3 || now() - tales.last < 60 || (S.gps?.speed ?? 0) < 8) return;
+  if (!S.set.stories || S.trip.paused || reading || waiting.length || window.speechSynthesis?.speaking || now() < tales.quiet || talking.length || Date.now() - saidAt < 3000 || now() - tales.last < 60 || (S.gps?.speed ?? 0) < 8) return;
   const step = nextStep(); if (step && step.d - S.d < S.gps.speed * 45) return;
   const x = T.pick(tales.list, S.d, new Set([...tales.told, ...tales.passed])); if (!x) return;
   if (talksFirst()) return tellTale(x.s); tales.passed.add(x.s.id); tales.last = now(); taleCard(x.s, false, false, true); tales.offer = setTimeout(() => taleCard(null), 90e3); // shown once; still in the list if it's ignored
