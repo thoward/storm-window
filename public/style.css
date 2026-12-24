@@ -99,6 +99,7 @@ button.wxm { min-height: 30px; }
 #speed { display: flex; background: var(--panel); overflow: hidden; border: 0; padding: 0; } #speed span { display: block; padding: 4px 8px 3px; min-width: 52px; }
 #speed b, #speed small { display: block; } #speed small { font-size: 11px; font-weight: 700; line-height: 1.2; } #speed b { font-size: 26px; line-height: 1.1; }
 #speed .lim { background: #fff; color: #000; border: 2px solid #000; border-radius: 10px 0 0 10px; }
+#speed .next { background: #ffb020; color: #1b1400; border-left: 2px solid #000; text-align: center; } #speed .next[hidden] { display: none; }
 #speed .now { display: flex; flex-direction: column-reverse; justify-content: center; } #speed .now small { color: var(--dim); }
 #speed.warn .now { background: #ffd23f; color: #1b1400; } #speed.bad .now { background: var(--s3); color: #fff; } #speed.warn small, #speed.bad small { color: inherit !important; }
 #here { background: var(--panel); padding: 3px 8px; font-size: 16px; font-weight: 650; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 8px; } #here[hidden], #here span:empty { display: none; } #elev { color: var(--dim); } #temp.icy { color: #1769d1; } [data-theme=dark] #temp.icy { color: #7db8ff; }

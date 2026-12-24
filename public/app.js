@@ -15,7 +15,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, limitCalls: 1, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -903,6 +903,7 @@ const TABS = {
   settings(box) {
     box.innerHTML = `
       <label class="f">Miles on a full tank<select data-s="tank">${[150, 180, 200, 215, 230, 260, 300, 350, 400].map(v => `<option ${v === S.set.tank ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="f">Speed limit changes<select data-s="limitCalls">${[[1, 'Announce big changes'], [2, 'Only when it drops'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.limitCalls ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">State lines<select data-s="borders">${[[1, 'Announce and celebrate'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === S.set.borders ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Speeding chime<select data-s="chime">${[[0, 'Off'], [5, '5 mph over'], [10, '10 mph over'], [15, '15 mph over']].map(([v, l]) => `<option value="${v}" ${v === S.set.chime ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Quiet lead-in for Bluetooth<select data-s="lead">${[[0, 'Off'], [500, '0.5 seconds'], [800, '0.8 seconds'], [1200, '1.2 seconds'], [1800, '1.8 seconds'], [2500, '2.5 seconds']].map(([v, l]) => `<option value="${v}" ${v === +S.set.lead ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1932,6 +1933,20 @@ function speakGuidance() {
   at('far', v > 20 && left < 2.1 * MI && left > MI, `In ${spokenMiles(left)}, ${text[0].toLowerCase()}${text.slice(1)}`);
 }
 const spokenMiles = m => { const q = Math.round(m / MI * 2) / 2; return q <= 0.5 ? 'half a mile' : q === 1 ? 'one mile' : `${q} miles`; };
+// ---- speed limit changes: a mile's notice of a big drop, and a word when it goes back up ----
+const limitSaid = [], TURNS = s => !['depart', 'arrive', 'continue', 'new name', 'notification'].includes(s.type);
+function watchLimits() {
+  const box = $('sNext'), r = route(); box.hidden = true; if (!S.set.limitCalls || !onRoute || S.trip.paused || limits.id !== r.id) return;
+  const fresh = x => { const [lon, lat] = P.pointAt(r, x.d); if (limitSaid.some(o => o.to === x.to && now() - o.t < 1200 && P.haversine([lon, lat], [o.lon, o.lat]) < 800)) return false; limitSaid.push({ lon, lat, to: x.to, t: now() }); return true; };
+  for (const x of P.limitChanges(limits.spans)) {
+    const left = x.d - S.d;
+    if (x.to > x.from) { if (S.set.limitCalls === 1 && left <= 0 && left > -0.3 * MI && fresh(x)) say(`The speed limit is now ${x.to}.`); continue; }
+    // Past a turn or an exit a lower limit is expected, and the turn itself needs the attention.
+    if (left <= 0 || left > 1.1 * MI || r.steps.some(s => TURNS(s) && s.d > S.d && s.d < x.d + 50)) continue;
+    if (box.hidden) { box.hidden = false; $('sNextMph').textContent = x.to; $('sNextIn').textContent = `in ${miles(left)}`; }
+    if (left > 0.15 * MI && fresh(x)) say(x.steps ? `The speed limit starts dropping in ${spokenMiles(left)}, down to ${x.to}.` : `The speed limit drops to ${x.to} in ${spokenMiles(left)}.`);
+  }
+}
 // ---- state lines: a mile's notice, then a welcome ----
 let borderGrid = null, borderList = [], borderD = null; const borderSaid = new Map();
 async function placeBorders() {
@@ -1944,9 +1959,7 @@ function watchBorders() {
   for (const x of borderList) {
     const left = x.d - S.d, name = B.STATES[x.into]?.[0]; if (!name) continue;
     if (left > 0.4 * MI && left < 1.1 * MI && once(`${x.into} soon`)) {
-      // A lower limit just past the line is easy to miss.
-      const limit = d => limits.id === route().id ? limits.spans.find(s => d >= s.a && d < s.b)?.mph ?? null : null, here = limit(S.d), next = [0.1, 0.4, 0.8, 1.2].map(m => limit(x.d + m * MI)).find(m => m && here && m < here);
-      say(`You'll cross into ${name} in ${spokenMiles(left)}.${next ? ` The speed limit drops to ${next}.` : ''}`);
+      say(`You'll cross into ${name} in ${spokenMiles(left)}.`);
     } else if (was !== null && was < x.d && S.d >= x.d && S.d - was < 5 * MI && once(x.into)) welcome(x.into);
   }
 }
@@ -2046,7 +2059,7 @@ function onFix(g) {
     if (g.speed > 11 && dt > 0 && dt < 20 && S.d > before && S.d - before < 60 * dt) { paceAcc.real += dt; paceAcc.model += P.modelTime(route(), S.d) - P.modelTime(route(), before); }
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
     if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
-    speakGuidance(); watchBorders();
+    speakGuidance(); watchBorders(); watchLimits();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     if (g.speed > 13) for (const w of S.work) {
       if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;

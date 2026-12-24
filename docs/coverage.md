@@ -30,3 +30,7 @@ Keys are per app, not per traveler. On a hosted copy, one set of keys serves eve
 Checked 2026-12-24 after the TA at Fort Bridger didn't show up: the map scan missed 21 of 91 chain truck stops in the area we'd read. The map often puts the name on the whole property and leaves the pumps unnamed, and we looked only at named pumps. `lib/chains.json` (TA/Petro, Pilot/Flying J, Love's, Maverik, Road Ranger; nationwide) now fills those in. Rerun `node tools/fetch-chains.mjs` every month or so.
 
 Still missing: ordinary gas stations (Shell, Exxon, Sinclair...) are left out on purpose by the name filter in `scan()`, truck stops outside those five lists rely on the map alone, and there's no way to add a place by hand.
+
+## Speed limit accuracy
+
+Limits come from OpenStreetMap and sometimes disagree with the posted signs (seen on the December 2026 trip). Some stretches have none at all, such as about 23 and 48 miles of I-84 in western Idaho and eastern Oregon. Ideas: a one-tap "sign says something else" button that saves your correction with the place, and state DOT speed limit data where it exists.
