@@ -1,5 +1,8 @@
 # Makes public/storytime.mp3: three Mac voices saying "Story time!", pulled onto the notes of a C chord, over soft bells.
 # Needs macOS `say`, ffmpeg and numpy. Before the app goes public, check the terms for Apple's voices or record people.
+# The app uses "trio" (called A when we compared them). Paused, to pick up later: something still feels a little off, perhaps wanting a higher pitch.
+# Tried: high (B, high E on top), up (One, all of it a fourth higher), step (Two, "time" one note up), sixth (Three, 1950s chord).
+# Next idea: hit "time" cleanly, without the slide up into the note (the .09 in p2).
 import numpy as np,subprocess,wave,sys
 SR=44100
 def load(v):
@@ -58,16 +61,21 @@ def place(parts,out,t1,gain,pan):
         i=int((t+late)*SR);out[0][i:i+len(y)]+=y*gain*np.cos(pan);out[1][i:i+len(y)]+=y*gain*np.sin(pan)
     put(on,t1-len(on)/SR);put(A,t1);t2=t1+.55;put(g,t2-len(g)/SR);put(B,t2)
 C4,E4,F4,G4,A4,C5=261.6,329.6,349.2,392.,440.,523.3
-def make(name,cast,k=1.):
-    out=np.zeros((2,int(2.1*SR)));H=[(G4,A4,C5),(E4,F4,G4),(C4,C4,E4)]
+LOW=[(G4,A4,C5),(E4,F4,G4),(C4,C4,E4)];HIGH=[(G4,A4,2*E4),(E4,F4,C5),(C4,C4,G4)] # HIGH: the low E comes out and a high E goes on top
+D5,B4=587.3,493.9
+STEP=[(G4,A4,D5),(E4,F4,B4),(C4,C4,G4)];SIXTH=[(G4,A4,2*E4),(E4,F4,C5),(C4,C4,A4)]
+CB=(C4,G4,C5,2*E4,2*G4,2*C5);GB=(G4/2,G4,B4,D5,2*G4,2*B4) # bells under "time"
+def make(name,cast,k=1.,H=LOW,tb=CB):
+    out=np.zeros((2,int(2.1*SR)))
     for i,(v,h) in enumerate(zip(cast,H)): place(sing(v,[q*k for q in h],i,[0,.008,.014][i]),out,.24,[.5,.42,.46][i],[.78,.45,1.12][i])
     t=np.arange(out.shape[1])/SR # soft vibraphone under it
-    for f,at in [(C4,.24),(E4,.24),(G4,.24),(F4,.47),(A4,.47),(C4,.79),(G4,.79),(C5,.79),(2*E4,.88),(2*G4,.97),(2*C5,1.06)]:
+    for f,at in [(C4,.24),(E4,.24),(G4,.24),(F4,.47),(A4,.47),*zip(tb,(.79,.79,.79,.88,.97,1.06))]:
         d=t-at;e=np.where(d>0,np.exp(-d/.45)*np.minimum(1,d/.004),0)*(1+.25*np.sin(2*np.pi*6*t));out+=.035*e*(np.sin(2*np.pi*f*k*d)+.2*np.sin(2*np.pi*4*f*k*d)*np.exp(-np.maximum(d,0)/.1))
     wet=out.copy() # a small room
     for ms,g in [(23,.2),(37,.17),(53,.13),(79,.1),(113,.07),(151,.05)]:
         n=int(ms*SR/1000);wet[:,n:]+=g*out[::-1,:-n]
     wet=np.tanh(wet*1.15);wet*=.85/abs(wet).max();o=(wet.T*32767).astype('<i2');w=wave.open(name+'.wav','wb');w.setnchannels(2);w.setsampwidth(2);w.setframerate(SR);w.writeframes(o.tobytes());w.close();return wet
 if __name__=='__main__':
-    for n,c,k in [('trio',['Samantha','Karen','Tessa'],1.)]:
-        w=make(n,c,k);m=w.mean(0);seg=m[int(1.0*SR):int(1.4*SR)];S=abs(np.fft.rfft(seg*np.hanning(len(seg)),SR*2));f=np.arange(len(S))/2;pk=[(round(f[i]),round(S[i]/S.max(),2)) for i in range(400,3000) if S[i]==S[max(0,i-25):i+26].max() and S[i]>.12*S.max()];print(n,pk[:10])
+    V=['Samantha','Karen','Tessa']
+    for n,c,k,H,tb in [('trio',V,1.,LOW,CB),('high',V,1.,HIGH,CB),('up',V,2**(5/12),LOW,CB),('step',V,1.,STEP,GB),('sixth',V,1.,SIXTH,CB)]:
+        w=make(n,c,k,H,tb);m=w.mean(0);seg=m[int(1.0*SR):int(1.4*SR)];S=abs(np.fft.rfft(seg*np.hanning(len(seg)),SR*2));f=np.arange(len(S))/2;pk=[(round(f[i]),round(S[i]/S.max(),2)) for i in range(400,3000) if S[i]==S[max(0,i-25):i+26].max() and S[i]>.12*S.max()];print(n,pk[:10])
