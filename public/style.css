@@ -206,3 +206,9 @@ summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
 .shoot .take, .shoot .keep { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 16px calc(20px + env(safe-area-inset-bottom)); z-index: 1; background: #000; } .shoot .take button { width: 110px; } .shoot .take [data-a=go] { width: 80px; height: 80px; border-radius: 50%; background: #fff; border: 6px solid #999; } .shoot [data-a=go]:disabled { opacity: 0.3; } .shoot .keep button { flex: 1; min-height: 64px; } .shoot [data-a=use] { background: #19a37f; color: #04130e; }
 .snap button.wide { margin: 0; min-height: 56px; }
 #voices .f { flex-wrap: wrap; } #voices select { min-width: 0; max-width: min(100%, 230px); text-overflow: ellipsis; }
+/* The deer emoji faces left, so it crosses from the right. */
+.deer { position: fixed; z-index: 4; left: 0; right: 0; top: 46%; height: 0; pointer-events: none; } .deer span { position: absolute; left: 0; bottom: 0; animation: cross 5s linear both; } .deer i { display: block; font-style: normal; font-size: 58px; line-height: 1; filter: drop-shadow(0 4px 3px #0005); animation: hop .62s infinite; transform-origin: 50% 90%; }
+.deer .fawn { animation-delay: .75s; } .deer .fawn i { font-size: 34px; animation-duration: .42s; }
+@keyframes cross { from { transform: translateX(100vw); } to { transform: translateX(-90px); } }
+@keyframes hop { 0%, 100% { transform: translateY(0) rotate(-6deg); animation-timing-function: cubic-bezier(.2, .7, .4, 1); } 50% { transform: translateY(-44px) rotate(5deg); animation-timing-function: cubic-bezier(.6, 0, .8, .3); } }
+@media (prefers-reduced-motion: reduce) { .deer span { animation: none; transform: translateX(calc(50vw - 29px)); } .deer .fawn { display: none; } .deer i { animation: none; } }
