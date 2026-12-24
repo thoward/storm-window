@@ -5,6 +5,7 @@ import * as Y from '/lib/days.js';
 import * as L from '/lib/places.js';
 import * as B from '/borders.js';
 import { visits as landVisits } from '/lands.js';
+import { sentences } from '/aloud.js';
 import * as W from '/wildlife.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
@@ -88,16 +89,46 @@ let spoken = '';
 function say(text) {
   spoken = text; console.log('[voice]', text);
   if (!S.set.voice || !window.speechSynthesis) return;
+  if (reading?.u) { reading.u = null; speechSynthesis.cancel(); } // directions first; the reading picks up again after
   waiting.push(text); if (waiting.length === 1) soundLead(speakWaiting);
 }
 const waiting = []; // said during the quiet lead-in, in order
 function speakWaiting() {
   for (const text of waiting.splice(0)) {
-    const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.onstart = () => hiss(60); u.onend = u.onerror = () => { soundAt = now(); if (!speechSynthesis.pending) hiss(1.5); };
+    const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.onstart = () => hiss(60); u.onend = u.onerror = () => { soundAt = now(); if (!speechSynthesis.pending) hiss(1.5); if (reading) setTimeout(readOn, 700); };
     speechSynthesis.speak(u);
   }
 }
-const hush = () => { waiting.length = 0; speechSynthesis?.cancel(); };
+const hush = () => { waiting.length = 0; reading = null; speechSynthesis?.cancel(); readButton(); };
+// ---- reading a panel aloud, when asked. Works with Voice off too, since it was asked for. ----
+let reading = null;
+const SILENT = new Set(['plan', 'settings', 'fuel', 'share']); // mostly forms, and friends' messages have their own setting
+function panelText() {
+  if (!S.tab || SILENT.has(S.tab) || S.open?.fav) return [];
+  const out = [$('sheetTitle').textContent];
+  for (const e of $('sheetBody').querySelectorAll('h3, p:not(.dim), .src, .row .grow')) {
+    if (!e.offsetParent) continue; const quiet = [...e.querySelectorAll('[data-mute], select, button')]; let t = e.innerText; for (const q of quiet) if (q.innerText) t = t.replace(q.innerText, '');
+    out.push(t);
+  }
+  return out;
+}
+function readButton() {
+  const b = $('sheetRead'), pill = $('readStop'); b.hidden = !window.speechSynthesis || !reading && panelText().slice(1).join('').length < 60;
+  b.textContent = reading ? '⏹' : '🔊'; b.setAttribute('aria-label', reading ? 'Stop reading' : 'Read this aloud'); pill.hidden = !reading || !$('sheet').hidden;
+}
+function readAloud() {
+  if (reading) return stopReading();
+  const parts = sentences(panelText()); if (!parts.length) return;
+  const r = reading = { parts, i: 0, u: null }; unlockAudio(); readButton(); soundLead(() => { if (reading === r) readOn(); });
+}
+function readOn() {
+  const r = reading; if (!r || r.u || waiting.length || speechSynthesis.speaking || speechSynthesis.pending) return;
+  if (r.i >= r.parts.length) { reading = null; hiss(1.5); return readButton(); }
+  const u = r.u = new SpeechSynthesisUtterance(r.parts[r.i]); u.lang = 'en-US'; u.onstart = () => hiss(60);
+  u.onend = u.onerror = () => { soundAt = now(); if (reading !== r || r.u !== u) return; r.u = null; r.i++; setTimeout(readOn, 60); };
+  speechSynthesis.speak(u);
+}
+function stopReading() { const mid = reading?.u; reading = null; if (mid) speechSynthesis.cancel(); hiss(1); readButton(); }
 /** Car Bluetooth drops the first moment of sound after a silence. Play a hiss too faint to hear first, so the words arrive whole. */
 let soundAt = 0, hissing = null;
 function hiss(secs) {
@@ -668,7 +699,9 @@ function openTab(t) { if (S.tab !== t) { showMenu(false); S.shareView = 'chat'; 
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || b.dataset.tab === 'settings' ? b.dataset.tab : 'plan'));
 $('sheetClose').onclick = () => openTab(S.tab);
 $('where').onclick = () => { draft = null; openTab('plan'); };
-function renderTab() { $('sheetTitle').textContent = TITLES[S.tab]; TABS[S.tab]($('sheetBody')); }
+function renderTab() { $('sheetTitle').textContent = TITLES[S.tab]; TABS[S.tab]($('sheetBody')); readButton(); }
+$('sheetRead').onclick = readAloud; $('readStop').onclick = stopReading;
+new MutationObserver(readButton).observe($('sheet'), { attributes: true, attributeFilter: ['hidden'] });
 
 let draft = null;
 const TABS = {
@@ -907,7 +940,7 @@ const TABS = {
         row('Reservation', v.reservation ? esc(v.reservation) : miss('reservation') ? 'Couldn\'t check' : 'Not on one', v.reservation ? 'Tribal law applies here. Rules on camping, fishing, alcohol, cannabis and photos can differ from the state\'s, so check with the tribe.' : ''),
         row('Who manages this land', v.land ? esc(v.land.name) : miss('land') ? 'Couldn\'t check' : 'Unknown', v.land ? camp[v.land.code] ?? 'Check the rules before camping.' : ''),
         row('Tribes who ceded this land', v.history.length ? v.history.map(h => `${h.tribes.map(t => a(`https://en.wikipedia.org/w/index.php?${new URLSearchParams({ search: t.replace(/,.*$/, '') })}`, esc(t))).join('; ')}`).join('<br>') : miss('history') ? 'Couldn\'t check' : 'No treaty record for this spot',
-          `${v.history.map(h => h.link || h.year ? `Ceded${h.year ? ` in ${h.year}` : ''}. ${h.link ? a(h.link, 'Read the treaty record') : ''}` : '').filter(Boolean).join('<br>')}${v.history.length ? '<br>' : ''}From US government records of land cessions, which leave out many peoples. ${a('https://native-land.ca/', 'Native Land')} maps whose homelands overlap here.`),
+          `${v.history.map(h => h.link || h.year ? `Ceded${h.year ? ` in ${h.year}` : ''}. ${h.link ? `<span data-mute>${a(h.link, 'Read the treaty record')}</span>` : ''}` : '').filter(Boolean).join('<br>')}${v.history.length ? '<br>' : ''}From US government records of land cessions, which leave out many peoples. ${a('https://native-land.ca/', 'Native Land')} maps whose homelands overlap here.`),
       ].join('') + `${c.bad ? '<p class="dim"><small>Can\'t refresh right now, so this is from your last lookup.</small></p>' : ''}<button class="wide" id="whereLand" aria-pressed="${!!S.set.landMap}">${S.set.landMap ? 'Hide' : 'Show'} public land on the map</button>${S.set.landMap ? '<p class="dim"><small>Yellow is BLM, green is national forest, and orange is tribal land. The map can be off by a little, so signs and fences win.</small></p>' : ''}<button class="wide" id="whereAgain">${c.busy ? 'Looking…' : 'Look again'}</button>`;
     }
     const l = box.querySelector('#whereLand'), n = box.querySelector('#whereAgain'); if (l) l.onclick = () => { S.set.landMap = S.set.landMap ? 0 : 1; saveSettings(); showLand(); renderTab(); }; if (n) n.onclick = () => { if (!S.whereNow?.busy) { S.whereNow = { ...S.whereNow, lon: 0, lat: 0, busy: false }; renderTab(); } };
