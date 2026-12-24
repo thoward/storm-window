@@ -83,12 +83,12 @@ function notice(msg, secs = 6) {
 }
 /** A question that answers itself: buttons, and it goes away if ignored. */
 function ask(msg, acts, secs = 20) {
-  notice(msg, secs);
-  for (const [label, fn] of acts) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { $('notice').hidden = true; fn(); }; $('notice').append(b); }
+  notice(msg, secs); const pitch = Date.now() - spokenAt < 100 ? spoken : null; // what was just said about this
+  for (const [label, fn] of acts) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { $('notice').hidden = true; if (pitch && /^(No thanks|Not today)$/.test(label)) unsay(pitch); fn(); }; $('notice').append(b); }
 }
-let spoken = '';
+let spoken = '', spokenAt = 0;
 function say(text) {
-  spoken = text; console.log('[voice]', text);
+  spoken = text; spokenAt = Date.now(); console.log('[voice]', text);
   if (!S.set.voice || !window.speechSynthesis) return;
   if (reading?.u) { reading.u = null; speechSynthesis.cancel(); } // directions first; the reading picks up again after
   waiting.push(text); if (waiting.length === 1) soundLead(speakWaiting);
@@ -96,11 +96,19 @@ function say(text) {
 const waiting = []; // said during the quiet lead-in, in order
 function speakWaiting() {
   for (const text of waiting.splice(0)) {
-    const u = new SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.onstart = () => hiss(60); u.onend = u.onerror = () => { soundAt = now(); if (!speechSynthesis.pending) hiss(1.5); if (reading) setTimeout(readOn, 700); };
+    const u = new SpeechSynthesisUtterance(text); talking.push({ text, u }); u.lang = 'en-US'; u.onstart = () => hiss(60); u.onend = u.onerror = () => { const i = talking.findIndex(x => x.u === u); if (i < 0) return; talking.splice(i, 1); soundAt = now(); if (!speechSynthesis.pending) hiss(1.5); if (reading) setTimeout(readOn, 700); };
     speechSynthesis.speak(u);
   }
 }
-const hush = () => { waiting.length = 0; reading = null; taleCard(null); speechSynthesis?.cancel(); readButton(); };
+const talking = []; // handed to the phone's voice and not finished yet
+/** Stops one announcement partway. Anything else in line, like a turn, is still said. */
+function unsay(text) {
+  const w = waiting.indexOf(text); if (w >= 0) waiting.splice(w, 1);
+  if (!talking.some(x => x.text === text)) return;
+  const rest = talking.splice(0).map(x => x.text).filter(t => t !== text); speechSynthesis.cancel(); soundAt = now();
+  setTimeout(() => { if (rest.length) { waiting.unshift(...rest); speakWaiting(); } else { hiss(1); if (reading) readOn(); } }, 150);
+}
+const hush = () => { waiting.length = 0; talking.length = 0; reading = null; taleCard(null); speechSynthesis?.cancel(); readButton(); };
 // ---- reading a panel aloud, when asked. Works with Voice off too, since it was asked for. ----
 let reading = null;
 const SILENT = new Set(['stories', 'plan', 'settings', 'fuel', 'share']); // mostly forms, and friends' messages have their own setting
@@ -598,6 +606,7 @@ function coming(pts, sched, storm) {
   if (soon(wet) && wet.label !== out[0]?.label && !(out[0] && Math.abs(wet.from.d - storm.from.d) < 12 * MI && /rain|snow|storm|ice|winter|blizzard/i.test(out[0].label))) out.push({ ...wet, icon: /snow/i.test(wet.label) ? '🌨️' : /freez/i.test(wet.label) ? '🧊' : '🌧️', sev: Math.max(1, Math.min(wet.worst.w.sev, 2)), here: here(wet) });
   return out.sort((a, b) => a.from.d - b.from.d);
 }
+const cardNews = new Map();
 function renderCard() {
   const c = $('card'); c.hidden = !S.plan;
   if (!S.plan) return;
@@ -633,6 +642,12 @@ function renderCard() {
     sub = `${DOT[rough.state]} DOT${rough.at ? `, ${span(now() - rough.at)} ago` : ''}${sev ? ` · forecast: ${head[0].toLowerCase()}${head.slice(1)}` : ''}`;
     sev = rough.level >= 4 ? 4 : Math.max(2, rough.level); icon = reportIcon(rough);
     head = rough.level >= 4 ? `${esc(rough.road)} closed ${rough.d > S.d ? `in ${miles(rough.d - S.d)}` : 'here'}` : `${esc(rough.text)} ${rough.d > S.d + 500 ? `in ${miles(rough.d - S.d)}` : `for ${miles(rough.end - S.d)}`}`;
+  }
+  // While driving, it shows once when it's news, goes away, and comes back 45 minutes before the trouble (20 for light rain or snow). A closed road stays up.
+  if (S.nav && S.view === 'drive' && S.scrub === null) {
+    const used = rough && (rough.level >= 4 || head.startsWith(esc(rough.text))), next = coming(pts, sched, storm)[0], wait = Math.min(used ? sched.eta(Math.max(rough.d, sched.d0)) - now() : Infinity, !next || next.sev < 2 && next.here ? Infinity : next.from.t - now() + (next.sev < 2 ? 25 * 60 : 0));
+    const key = `${used ? rough.state + rough.text : next?.label ?? head.replace(/\d+/g, '')} ${sev}`; if (!cardNews.has(key)) { cardNews.set(key, now()); setTimeout(renderCard, 46e3); }
+    c.hidden = !(used && rough.level >= 4) && wait > 45 * 60 && now() - cardNews.get(key) > 45;
   }
   c.className = `s${sev}`;
   c.innerHTML = `<span class="ic">${icon}</span><span><b>${head}</b><span>${sub}</span></span>`;
@@ -1390,7 +1405,7 @@ async function tellFriends() {
   const w = S.plan && P.weatherAt(nearest(S.nav ? S.d : 0)?.wx, now()), x = S.plan?.sched, m = elevation(g.lon, g.lat), z = S.nav && S.plan?.storm, rough = S.nav && r && roughAhead();
   const next = S.nav && x ? active().filter(s => !s.at && s.d > S.d).sort((a, b) => a.d - b.d).slice(0, 4).map(s => ({ kind: s.kind ?? '', town: (s.town ?? townAt(s.d) ?? '').split(',')[0], at: x.eta(s.d) })) : [];
   const full = now() - aheadAt > 55 ? roadAhead() : undefined; if (full) aheadAt = now();
-  try { gotShares(await api('/api/here', { ahead: full, pace: S.set.pace, at: active().find(s => s.at)?.name, mph: g.speed == null ? null : g.speed * 2.23694, limit: S.set.detour, t: g.t, lon: g.lon, lat: g.lat, moving: (g.speed ?? 0) > 2.2, brg: car?.brg ?? g.heading, nav: S.nav, paused: !!S.trip?.paused, temp: w ? w.temp * 9 / 5 + 32 : null, wx: w?.label, icon: w?.icon, elev: m === null ? null : m * 3.28084, arrive: S.nav ? x?.arrive : null, left: S.nav && r ? r.dist - S.d : null, hazard: rough ? `${rough.text} ahead` : z ? `${stormName(z)} ahead` : '', sev: rough ? rough.level : z ? z.peak : 0, next }, 12e3)); } catch { /* no signal: friends see how old the last one is */ }
+  try { gotShares(await api('/api/here', { ahead: full, pace: S.set.pace, at: active().find(s => s.at)?.name, mph: g.speed == null ? null : g.speed * 2.23694, limit: S.set.detour, tale: reading?.tale?.id ?? null, t: g.t, lon: g.lon, lat: g.lat, moving: (g.speed ?? 0) > 2.2, brg: car?.brg ?? g.heading, nav: S.nav, paused: !!S.trip?.paused, temp: w ? w.temp * 9 / 5 + 32 : null, wx: w?.label, icon: w?.icon, elev: m === null ? null : m * 3.28084, arrive: S.nav ? x?.arrive : null, left: S.nav && r ? r.dist - S.d : null, hazard: rough ? `${rough.text} ahead` : z ? `${stormName(z)} ahead` : '', sev: rough ? rough.level : z ? z.peak : 0, next }, 12e3)); } catch { /* no signal: friends see how old the last one is */ }
 }
 setInterval(tellFriends, 15e3); setTimeout(loadShares, 2500); setTimeout(() => loadFuel(), 3500);
 // ---- places friends suggest ----
@@ -2124,7 +2139,7 @@ function watchTales() {
 }
 function tellTale(s, extra = false) {
   if (!window.speechSynthesis) return; stopReading(); tales.told.add(s.id); try { localStorage.setItem('talesTold', JSON.stringify([...tales.told].slice(-500))); } catch {}
-  const r = reading = { parts: sentences(extra ? s.more : [s.title, ...s.text]), i: 0, u: null, tale: s, extra }; unlockAudio(); readButton(); taleCard(s, extra); soundLead(() => { if (reading === r) readOn(); });
+  const r = reading = { parts: sentences(extra ? s.more : [s.title, ...s.text]), i: 0, u: null, tale: s, extra }; unlockAudio(); readButton(); taleCard(s, extra); tellFriends(); soundLead(() => { if (reading === r) readOn(); });
 }
 function taleDone(s, extra) {
   tales.last = now(); if (extra || !s.more) return taleCard(null);
