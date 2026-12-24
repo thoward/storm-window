@@ -5,7 +5,7 @@ import * as Y from '/lib/days.js';
 import * as L from '/lib/places.js';
 import * as B from '/borders.js';
 import { visits as landVisits } from '/lands.js';
-import { sentences } from '/aloud.js';
+import { sentences, voiceChoices } from '/aloud.js';
 import * as T from '/stories.js';
 import * as W from '/wildlife.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
@@ -19,7 +19,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, stories: 0, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, speaker: '', teller: '', rate: 1, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, stories: 0, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -86,6 +86,11 @@ function ask(msg, acts, secs = 20) {
   notice(msg, secs); const pitch = Date.now() - spokenAt < 100 ? spoken : null; // what was just said about this
   for (const [label, fn] of acts) { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.onclick = () => { $('notice').hidden = true; if (pitch && /^(No thanks|Not today)$/.test(label)) unsay(pitch); fn(); }; $('notice').append(b); }
 }
+/** Speaks as the chosen voice. If it's gone, or needs signal and there's none, the phone's usual one steps in. */
+function asVoice(u, id = S.set.speaker) {
+  const v = id && speechSynthesis.getVoices().find(v => v.voiceURI === id), ok = v && (v.localService !== false || navigator.onLine);
+  if (ok) { u.voice = v; u.lang = v.lang.replace(/_/g, '-'); } else u.lang = 'en-US'; u.rate = +S.set.rate || 1; return u;
+}
 let spoken = '', spokenAt = 0;
 function say(text) {
   spoken = text; spokenAt = Date.now(); console.log('[voice]', text);
@@ -96,7 +101,7 @@ function say(text) {
 const waiting = []; // said during the quiet lead-in, in order
 function speakWaiting() {
   for (const text of waiting.splice(0)) {
-    const u = new SpeechSynthesisUtterance(text); talking.push({ text, u }); u.lang = 'en-US'; u.onstart = () => hiss(60); u.onend = u.onerror = () => { const i = talking.findIndex(x => x.u === u); if (i < 0) return; talking.splice(i, 1); soundAt = now(); if (!speechSynthesis.pending) hiss(1.5); if (reading) setTimeout(readOn, 700); };
+    const u = new SpeechSynthesisUtterance(text); talking.push({ text, u }); asVoice(u); u.onstart = () => hiss(60); u.onend = u.onerror = () => { const i = talking.findIndex(x => x.u === u); if (i < 0) return; talking.splice(i, 1); soundAt = now(); if (!speechSynthesis.pending) hiss(1.5); if (reading) setTimeout(readOn, 700); };
     speechSynthesis.speak(u);
   }
 }
@@ -133,7 +138,7 @@ function readAloud() {
 function readOn() {
   const r = reading; if (!r || r.u || waiting.length || speechSynthesis.speaking || speechSynthesis.pending) return;
   if (r.i >= r.parts.length) { reading = null; hiss(1.5); readButton(); return r.tale && taleDone(r.tale, r.extra); }
-  const u = r.u = new SpeechSynthesisUtterance(r.parts[r.i]); u.lang = 'en-US'; u.onstart = () => hiss(60);
+  const u = r.u = asVoice(new SpeechSynthesisUtterance(r.parts[r.i]), r.tale ? S.set.teller || S.set.speaker : S.set.speaker); u.onstart = () => hiss(60);
   u.onend = u.onerror = () => { soundAt = now(); if (reading !== r || r.u !== u) return; r.u = null; r.i++; setTimeout(readOn, 60); };
   speechSynthesis.speak(u);
 }
@@ -1014,6 +1019,8 @@ const TABS = {
       <label class="f">“Where am I?” in the menu<select data-s="whereAmI">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.whereAmI ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Public land on the map<select data-s="landMap">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.landMap ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Speeding chime<select data-s="chime">${[[0, 'Off'], [5, '5 mph over'], [10, '10 mph over'], [15, '15 mph over']].map(([v, l]) => `<option value="${v}" ${v === S.set.chime ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <div id="voices"></div>
+      <label class="f">Talking speed<select data-s="rate">${[[0.85, 'Slower'], [1, 'Normal'], [1.15, 'A little faster'], [1.3, 'Faster']].map(([v, l]) => `<option value="${v}" ${v === +S.set.rate ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Quiet lead-in for Bluetooth<select data-s="lead">${[[0, 'Off'], [500, '0.5 seconds'], [800, '0.8 seconds'], [1200, '1.2 seconds'], [1800, '1.8 seconds'], [2500, '2.5 seconds']].map(([v, l]) => `<option value="${v}" ${v === +S.set.lead ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <p class="dim"><small>If your car cuts off the first word, make this longer.</small></p><button class="wide" id="tryVoice">Test the voice</button>
       <label class="f">Roads<select data-s="freeways">${[[0, 'Fastest'], [1, 'Prefer freeways']].map(([v, l]) => `<option value="${v}" ${v === +S.set.freeways ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -1039,6 +1046,15 @@ const TABS = {
     box.querySelector('#about').onclick = () => openTab('about');
     $('tryVoice').onclick = () => { if (!S.set.voice) return notice('Voice is off. Turn it on in the menu.'); say('Alpha, bravo, charlie. If you heard alpha, the lead-in is long enough.'); };
     box.querySelectorAll('[data-s]').forEach(i => i.onchange = () => { const k = i.dataset.s; S.set[k] = i.type === 'checkbox' ? i.checked : k === 'theme' ? i.value : +i.value; saveSettings(); applyTheme(); if (k === 'sights' && S.set.sights) loadSights(); if (k === 'borders') placeLands(); if (k === 'landMap') showLand(); compute(); });
+    const voices = () => {
+      const e = box.querySelector('#voices'); if (!e || !window.speechSynthesis) return; const list = voiceChoices(speechSynthesis.getVoices()), pick = (k, l, none) => `<label class="f">${l}<select data-v="${k}"><option value="">${none}</option>${list.map(x => `<option value="${esc(x.id)}" ${x.id === S.set[k] ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>`;
+      e.innerHTML = list.length > 1 ? `${pick('speaker', 'Voice', 'Phone\'s usual voice')}${pick('teller', 'Voice for stories', 'Same as above')}<p class="dim"><small>Pick one to hear it. These come from your phone. More can be added in its text-to-speech settings.</small></p>` : '<p class="dim"><small>Your phone offers one English voice here. More can be added in its text-to-speech settings.</small></p>';
+      e.querySelectorAll('select').forEach(i => i.onchange = () => {
+        const k = i.dataset.v; S.set[k] = i.value; saveSettings(); const text = k === 'teller' ? 'This is how your stories will sound.' : 'In two miles, take exit 71 toward the mountains.'; if (reading) stopReading();
+        unlockAudio(); const u = asVoice(new SpeechSynthesisUtterance(text), S.set[k] || S.set.speaker); u.onend = u.onerror = () => { soundAt = now(); }; soundLead(() => speechSynthesis.speak(u));
+      });
+    };
+    voices(); if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => { if (S.tab === 'settings' && !box.contains(document.activeElement)) voices(); };
     const poll = async () => {
       const o = await api('/api/offline').catch(() => null), p = $('saveState'); if (!p || !o || o.state === 'idle') return;
       p.textContent = o.state === 'done' ? `Saved ${o.done - o.failed} of ${o.total} map tiles${o.failed ? '. Tap again to retry the rest.' : '.'}` : `Saving: ${Math.round(o.done / o.total * 100)}%, ${(o.bytes / 1e6).toFixed(0)} MB`;

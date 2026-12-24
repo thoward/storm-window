@@ -17,3 +17,18 @@ export function sentences(blocks) {
   }
   return out;
 }
+const PLACES = { US: 'American', GB: 'British', AU: 'Australian', IN: 'Indian', IE: 'Irish', ZA: 'South African', NZ: 'New Zealand', CA: 'Canadian', NG: 'Nigerian', KE: 'Kenyan', SG: 'Singaporean', PH: 'Filipino', TZ: 'Tanzanian', HK: 'Hong Kong', SCOTLAND: 'Scottish' };
+/** The phone's English voices with names a person can choose from. Ones that need the internet are marked, since they go quiet in a dead zone. */
+export function voiceChoices(voices) {
+  const seen = new Set(), n = new Map(), out = [];
+  for (const v of voices) {
+    const lang = String(v.lang ?? '').replace(/_/g, '-'); if (!/^en\b/i.test(lang) || seen.has(v.voiceURI)) continue; seen.add(v.voiceURI);
+    const code = lang.split('-').slice(1).find(x => PLACES[x.toUpperCase()])?.toUpperCase(), kind = PLACES[code] ?? (lang.split('-')[1] || 'English');
+    // Many phones name a voice only by its language or an internal code, which says nothing useful.
+    const own = String(v.name ?? '').replace(/\s*\(.*$/, '').trim(), plain = !own || /^english\b|^en[-_]/i.test(own);
+    out.push({ id: v.voiceURI, kind, own: plain ? '' : own, net: v.localService === false, us: code === 'US' });
+  }
+  out.sort((a, b) => b.us - a.us || a.net - b.net || a.kind.localeCompare(b.kind) || a.own.localeCompare(b.own));
+  for (const x of out) if (!x.own) n.set(x.kind, (n.get(x.kind) ?? 0) + 1); const at = new Map();
+  return out.map(x => { let label = x.kind; if (x.own) label += `: ${x.own}`; else if (n.get(x.kind) > 1) { at.set(x.kind, (at.get(x.kind) ?? 0) + 1); label += ` ${at.get(x.kind)}`; } return { id: x.id, label: `${label}${x.net ? ' (needs signal)' : ''}` }; });
+}
