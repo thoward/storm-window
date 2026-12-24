@@ -105,7 +105,7 @@ const sayAsked = text => { unlockAudio(); say(text, true); }; // works with Voic
 function say(text, asked = false) {
   spoken = text; spokenAt = Date.now(); console.log('[voice]', text);
   if (!(S.set.voice || asked) || !window.speechSynthesis) return;
-  if (reading?.u) { reading.u = null; speechSynthesis.cancel(); } // directions first; the reading picks up again after
+  endSong(); if (reading?.u) { reading.u = null; speechSynthesis.cancel(); } // directions first; the reading picks up again after
   waiting.push(text); if (waiting.length === 1) soundLead(speakWaiting);
 }
 const waiting = []; // said during the quiet lead-in, in order
@@ -123,7 +123,7 @@ function unsay(text) {
   const rest = talking.splice(0).map(x => x.text).filter(t => t !== text); speechSynthesis.cancel(); soundAt = now();
   setTimeout(() => { if (rest.length) { waiting.unshift(...rest); speakWaiting(); } else { hiss(1); if (reading) readOn(); } }, 150);
 }
-const hush = () => { waiting.length = 0; talking.length = 0; reading = null; taleCard(null); speechSynthesis?.cancel(); readButton(); };
+const hush = () => { endSong(); waiting.length = 0; talking.length = 0; reading = null; taleCard(null); speechSynthesis?.cancel(); readButton(); };
 // ---- reading a panel aloud, when asked. Works with Voice off too, since it was asked for. ----
 let reading = null;
 const SILENT = new Set(['stories', 'plan', 'settings', 'fuel', 'share']); // mostly forms, and friends' messages have their own setting
@@ -146,13 +146,13 @@ function readAloud() {
   const r = reading = { parts, i: 0, u: null }; unlockAudio(); readButton(); soundLead(() => { if (reading === r) readOn(); });
 }
 function readOn() {
-  const r = reading; if (!r || r.u || waiting.length || speechSynthesis.speaking || speechSynthesis.pending) return;
+  const r = reading; if (!r || r.u || r.hold || waiting.length || speechSynthesis.speaking || speechSynthesis.pending) return;
   if (r.i >= r.parts.length) { reading = null; hiss(1.5); readButton(); return r.tale && taleDone(r.tale, r.extra); }
   const u = r.u = asVoice(new SpeechSynthesisUtterance(r.parts[r.i]), r.tale ? S.set.teller || S.set.speaker : S.set.speaker); u.onstart = () => hiss(60);
   u.onend = u.onerror = () => { soundAt = now(); if (reading !== r || r.u !== u) return; r.u = null; r.i++; setTimeout(readOn, 60); };
   speechSynthesis.speak(u);
 }
-function stopReading() { taleCard(null); const mid = reading?.u; reading = null; if (mid) speechSynthesis.cancel(); hiss(1); readButton(); }
+function stopReading() { endSong(); taleCard(null); const mid = reading?.u; reading = null; if (mid) speechSynthesis.cancel(); hiss(1); readButton(); }
 /** Car Bluetooth drops the first moment of sound after a silence. Play a hiss too faint to hear first, so the words arrive whole. */
 let soundAt = 0, hissing = null;
 function hiss(secs) {
@@ -1242,6 +1242,15 @@ function twinkle() {
   [[0.2, 420], [0.68, 560]].forEach(([at, hz]) => { const o = audio.createOscillator(), g = audio.createGain(), t = t0 + at; o.frequency.setValueAtTime(hz, t); o.frequency.exponentialRampToValueAtTime(hz * 2.2, t + 0.11); o.connect(g).connect(audio.destination); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.08, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13); o.start(t); o.stop(t + 0.16); });
   return 1500;
 }
+// Three voices singing "Story time!" in harmony, made by tools/storytime.py. If it can't load, the narrator says the words.
+let singers = null, singing = null;
+const loadSingers = async () => { try { singers ??= await audio.decodeAudioData(await (await fetch('/storytime.mp3')).arrayBuffer()); } catch {} };
+function endSong() { try { singing?.stop(); } catch {} singing = null; if (reading) reading.hold = false; }
+/** Starts as the bells are finishing. Returns how long until it's done, or 0 if it didn't play. */
+function sing() {
+  endSong(); if (!singers || audio?.state !== 'running') return 0; const n = singing = audio.createBufferSource(), g = audio.createGain(); n.buffer = singers; g.gain.value = 0.5;
+  n.connect(g).connect(audio.destination); n.onended = () => { soundAt = now(); if (singing === n) singing = null; }; n.start(audio.currentTime + 1.15); return 1150 + singers.duration * 1000 - 250;
+}
 function coin() {
   if (!audio || audio.state !== 'running') return; soundAt = now();
   [[1318.5, 0, 0.12], [1760, 0.09, 0.55], [2637, 0.13, 0.4]].forEach(([hz, at, len], i) => {
@@ -2229,7 +2238,12 @@ function watchTales() {
 }
 function tellTale(s, extra = false) {
   if (!window.speechSynthesis) return; stopReading(); tales.told.add(s.id); try { localStorage.setItem('talesTold', JSON.stringify([...tales.told].slice(-500))); } catch {}
-  const r = reading = { parts: sentences(extra ? s.more : [`Story time. ${s.title}`, ...s.text]), i: 0, u: null, tale: s, extra }; unlockAudio(); readButton(); taleCard(s, extra); tellFriends(); soundLead(() => { if (reading !== r) return; if (!extra) picture('story'); setTimeout(() => { if (reading === r) readOn(); }, extra ? 0 : twinkle()); });
+  const r = reading = { parts: sentences(extra ? s.more : [`Story time. ${s.title}`, ...s.text]), i: 0, u: null, tale: s, extra, hold: !extra }; // held until the opening has played
+  unlockAudio(); readButton(); taleCard(s, extra); tellFriends(); const begin = () => soundLead(() => {
+    if (reading !== r) return; if (extra) return readOn(); picture('story'); const bells = twinkle(), sung = sing(); if (sung) r.parts = sentences([s.title, ...s.text]);
+    r.hold = true; setTimeout(() => { r.hold = false; if (reading === r) readOn(); }, sung || bells);
+  });
+  if (extra || singers) begin(); else Promise.race([loadSingers(), new Promise(ok => setTimeout(ok, 1500))]).then(() => reading === r && begin());
 }
 function taleDone(s, extra) {
   tales.last = now(); if (extra || !s.more) return taleCard(null);
@@ -2401,7 +2415,7 @@ function watchGps() {
 }
 
 // ---- boot ----
-window.app = { S, P, map, openStop, onFix, used, air, hoursAt, compute, picture };
+window.app = { S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
 if (S.set.game === 2) { S.set.game = 1; S.set.fun = 0; saveSettings(); } // from when only the deer had a switch // handy in the console
 applyTheme(); render(); startGps();
 if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
