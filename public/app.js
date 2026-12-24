@@ -1230,6 +1230,16 @@ setInterval(() => {
   e.innerHTML = `<span class="star">⭐</span><span><small>New stamp${l.length > 1 ? 's' : ''}!</small><b>${l.slice(0, 3).map(x => `${x.icon} ${esc(x.n)}`).join('<br>')}${l.length > 3 ? `<br>and ${l.length - 3} more` : ''}</b></span>`;
   document.body.append(e); setTimeout(() => e.remove(), 5000); if (S.set.voice) coin();
 }, 1000);
+/** A little shower of bells that says a story's coming. Soft and high, so it can't be mistaken for the speeding chime. Returns how long to wait before talking. */
+function twinkle() {
+  if (!audio || audio.state !== 'running') return 0; soundAt = now();
+  const t0 = audio.currentTime + 0.03, bell = (hz, at, vol, len) => [[1, 1], [2.76, 0.25]].forEach(([k, v]) => { const o = audio.createOscillator(), g = audio.createGain(), t = t0 + at; o.frequency.value = hz * k; o.connect(g).connect(audio.destination); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * v, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0005, t + len / k); o.start(t); o.stop(t + len + 0.05); });
+  // Up a five-note scale, a few drops back down, and one last high one.
+  [1046.5, 1174.7, 1318.5, 1568, 1760, 2093].forEach((hz, i) => bell(hz, i * 0.075, 0.09, 0.7)); [2637, 2349.3, 3136].forEach((hz, i) => bell(hz, 0.56 + i * 0.13, 0.05, 0.6)); bell(2093, 1, 0.07, 1.1);
+  // Two bubbles underneath.
+  [[0.2, 420], [0.68, 560]].forEach(([at, hz]) => { const o = audio.createOscillator(), g = audio.createGain(), t = t0 + at; o.frequency.setValueAtTime(hz, t); o.frequency.exponentialRampToValueAtTime(hz * 2.2, t + 0.11); o.connect(g).connect(audio.destination); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.08, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13); o.start(t); o.stop(t + 0.16); });
+  return 1500;
+}
 function coin() {
   if (!audio || audio.state !== 'running') return; soundAt = now();
   [[1318.5, 0, 0.12], [1760, 0.09, 0.55], [2637, 0.13, 0.4]].forEach(([hz, at, len], i) => {
@@ -2205,7 +2215,7 @@ function watchTales() {
 }
 function tellTale(s, extra = false) {
   if (!window.speechSynthesis) return; stopReading(); tales.told.add(s.id); try { localStorage.setItem('talesTold', JSON.stringify([...tales.told].slice(-500))); } catch {}
-  const r = reading = { parts: sentences(extra ? s.more : [s.title, ...s.text]), i: 0, u: null, tale: s, extra }; unlockAudio(); readButton(); taleCard(s, extra); tellFriends(); soundLead(() => { if (reading === r) readOn(); });
+  const r = reading = { parts: sentences(extra ? s.more : [`Story time. ${s.title}`, ...s.text]), i: 0, u: null, tale: s, extra }; unlockAudio(); readButton(); taleCard(s, extra); tellFriends(); soundLead(() => { if (reading === r) setTimeout(() => { if (reading === r) readOn(); }, extra ? 0 : twinkle()); });
 }
 function taleDone(s, extra) {
   tales.last = now(); if (extra || !s.more) return taleCard(null);
