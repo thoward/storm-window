@@ -885,12 +885,11 @@ const TABS = {
     if (q('#dSaved')) q('#dSaved').onchange = e => { if (e.target.value) { e.target.blur(); go({ do: 'add', saved: e.target.value }); } }; if (!S.savedList) api('/api/saved', undefined, 10e3).then(j => { S.savedList = j; if (S.tab === 'days') renderTab(); }, () => {});
   },
   fuel(box) {
-    if (!reader) onPhone(null, null);
-    const v = S.fuel, f = S.fill ??= newFill(); if (!v) { box.innerHTML = '<p>Loading…</p>'; loadFuel().then(ok => { if (S.tab === 'fuel') ok ? renderTab() : box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; }); return; }
+    const v = S.fuel, f = S.fill ??= savedFill() ?? newFill(); if (!v) { box.innerHTML = '<p>Loading…</p>'; loadFuel().then(ok => { if (S.tab === 'fuel') ok ? renderTab() : box.innerHTML = '<p>Can\'t reach the laptop right now.</p>'; }); return; }
     const all = v.list.concat(fuelQ.filter(q => !v.list.some(x => x.id === q.id))), names = [...new Set([...all].sort((a, b) => b.t - a.t).map(e => e.trip))], cur = S.fuelTrip ?? v.trip, log = F.fillGaps(all.filter(e => e.trip === cur), { tank: S.set.tank }).sort((a, b) => b.t - a.t), s = F.summary(log), ab = (on, x) => x && (on ? `≈ ${x}` : x), seg = new Map(F.tanks(log).map(x => [x.id, x]));
     const money = x => `$${x.toFixed(2)}`, when = t => new Date(t * 1000).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }), num = (k, l, step) => `<label class="f">${l}<input data-f="${k}" type="number" inputmode="decimal" step="${step}" value="${f[k] ?? ''}"></label>`, at = e => e.town || e.name || when(e.t), localTime = t => { const d = new Date(t * 1000); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
     box.innerHTML = `<p class="dim">Fill the tank each time, then snap the pump and the odometer. The second fill-up gives your first mileage.</p>
-      <div class="snap">${[['pump', 'Pump', f.pump], ['odo', 'Odometer', f.odoPic]].map(([k, l, ok]) => `<div><label class="wide">📷 ${l}${ok ? ' ✓' : ''}<input type="file" accept="image/*" capture="environment" data-snap="${k}" aria-label="Take a photo of the ${l.toLowerCase()}"></label><label class="wide pick">Choose a photo<input type="file" accept="image/*" data-snap="${k}" aria-label="Choose a saved photo of the ${l.toLowerCase()}"></label></div>`).join('')}</div>
+      <div class="snap">${[['pump', 'Pump', f.pump], ['odo', 'Odometer', f.odoPic]].map(([k, l, ok]) => `<div><button type="button" class="wide" data-shoot="${k}" aria-label="Take a photo of the ${l.toLowerCase()}">📷 ${l}${ok ? ' ✓' : ''}</button><label class="wide pick">Choose a photo<input type="file" accept="image/*" data-snap="${k}" aria-label="Choose a saved photo of the ${l.toLowerCase()}"></label></div>`).join('')}</div>
       <p id="snapNote" role="status">${esc(f.note ?? '')}</p>
       ${f.photos?.length ? `<div class="pics">${f.photos.map(p => `<a href="/photo/${p}.jpg" target="_blank" rel="noopener"><img src="/photo/${p}.jpg" alt="${/odo$/.test(p) ? 'Odometer' : 'Pump'} photo, opens full size" loading="lazy"></a>`).join('')}</div><p class="dim"><small>Compare these with the numbers below. Tap a photo to zoom in.</small></p>` : ''}
       ${num('gal', 'Gallons', '0.001')}${num('price', 'Price per gallon', '0.001')}${num('total', 'Total paid', '0.01')}${num('odo', 'Odometer', '1')}
@@ -904,10 +903,11 @@ const TABS = {
       <h3>Start a new log</h3><input id="fTrip" maxlength="60" placeholder="Name, like Westbound December" aria-label="Name for the new log"><button class="wide" id="fStart">Start new log</button><p class="dim"><small>Photos are read on your laptop and kept there. Check the numbers before saving: glare and digital displays can fool it. Missed one? Save what you have, and the rest is estimated.</small></p>`;
     const q = x => box.querySelector(x), set = (k, val) => { f[k] = val === '' ? null : +val; };
     box.querySelectorAll('[data-f]').forEach(i => { i.oninput = () => set(i.dataset.f, i.value); i.onchange = () => { const c = F.cleanFill(f); if (c) for (const k of ['gal', 'price', 'total']) if (!f[k] && c[k]) { f[k] = c[k]; q(`[data-f=${k}]`).value = c[k]; } }; });
-    box.querySelectorAll('[data-snap]').forEach(i => i.onchange = () => i.files[0] && snap(f, i.dataset.snap, i.files[0]));
+    box.oninput = box.onchange = box.onclick = () => { if (S.tab === 'fuel') setTimeout(keepDraft); };
+    box.querySelectorAll('[data-snap]').forEach(i => { i.onclick = () => keepDraft(true); i.onchange = () => i.files[0] && snap(f, i.dataset.snap, i.files[0]); }); box.querySelectorAll('[data-shoot]').forEach(b => b.onclick = () => shoot(f, b.dataset.shoot));
     q('#fWhere').oninput = e => { f.town = e.target.value; };
     q('#fWhen').onchange = e => { const t = new Date(e.target.value) / 1000; if (t) f.t = t; }; q('#fFull').onchange = e => { f.full = e.target.value === '1'; };
-    q('#fSave').onclick = () => { f.check = false; saveFill(f); }; const lt = q('#fLater'); if (lt) lt.onclick = () => { f.check = true; saveFill(f); }; if (f.edit) { q('#fNew').onclick = () => { S.fill = null; renderTab(); }; q('#fDrop').onclick = e => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Delete it?'; return; } fuelQ = fuelQ.filter(x => x.id !== f.id); keepQ(); api('/api/fuel', { do: 'drop', id: f.id }, 15e3).then(j => { S.fuel = j; S.fill = null; renderTab(); }, () => notice('Can\'t reach the laptop. Try again.')); }; }
+    q('#fSave').onclick = () => { f.check = false; saveFill(f); }; const lt = q('#fLater'); if (lt) lt.onclick = () => { f.check = true; saveFill(f); }; if (f.edit) { q('#fNew').onclick = () => { S.fill = null; keepDraft(); renderTab(); }; q('#fDrop').onclick = e => { const b = e.currentTarget; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Delete it?'; return; } fuelQ = fuelQ.filter(x => x.id !== f.id); keepQ(); api('/api/fuel', { do: 'drop', id: f.id }, 15e3).then(j => { S.fuel = j; S.fill = null; keepDraft(); renderTab(); }, () => notice('Can\'t reach the laptop. Try again.')); }; }
     box.querySelectorAll('[data-fill]').forEach(b => b.onclick = () => { const e = all.find(e => e.id === b.dataset.fill), g = log.find(e => e.id === b.dataset.fill); S.fill = e ? { ...e, edit: true } : { ...newFill(), t: g.t, trip: cur, note: 'Fill in what you remember. Anything left blank is estimated.' }; renderTab(); $('sheet').scrollTop = 0; });
     box.querySelectorAll('[data-ft]').forEach(b => b.onclick = () => { S.fuelTrip = b.dataset.ft; renderTab(); });
     q('#fStart').onclick = () => { const name = q('#fTrip').value.trim(); if (!name) return q('#fTrip').focus(); api('/api/fuel', { do: 'trip', name }, 15e3).then(j => { S.fuel = j; S.fuelTrip = null; document.activeElement?.blur(); renderTab(); }, () => notice('Can\'t reach the laptop. Try again.')); };
@@ -1221,7 +1221,7 @@ async function loadFuel() {
 setInterval(() => { if (fuelQ.length) loadFuel(); }, 60e3);
 /** What the odometer should say now, from the last logged reading plus the miles driven since. */
 const expectOdo = () => { const e = S.fuel?.list.filter(x => x.odo && x.gps).sort((a, b) => b.t - a.t)[0], m = e && used.odoM - e.gps.m; return e && m >= 0 ? Math.round(e.odo + m / MI) : null; };
-// The phone reads photos too, with the same reader any host can use. It loads when the fuel log opens and lets go of its memory after a while.
+// The phone reads photos too, with the same reader any host can use. It loads only when the laptop isn't sure, since a phone short on memory closes the page, and lets go of its memory after a while.
 let reader = null, readerIdle = null, readerId = 0; const reads = new Map();
 function onPhone(im, kind) {
   clearTimeout(readerIdle); readerIdle = setTimeout(() => { reader?.terminate(); reader = null; for (const f of reads.values()) f({ error: 'closed' }); reads.clear(); }, 180e3);
@@ -1229,24 +1229,38 @@ function onPhone(im, kind) {
   const id = ++readerId; return new Promise(r => { reads.set(id, r); reader.postMessage({ id, im, kind }, im ? [im.data.buffer] : []); });
 }
 const within = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r({ error: 'slow' }), ms))]);
+// What's been filled in so far, kept in case the phone closes the page while a camera or photo picker is open.
+function keepDraft(away = false) { try { S.fill ? localStorage.setItem('fuelDraft', JSON.stringify({ t: now(), away, f: S.fill })) : localStorage.removeItem('fuelDraft'); } catch {} }
+function savedFill(away = false) { try { const x = JSON.parse(localStorage.getItem('fuelDraft')); return x && now() - x.t < (away ? 600 : 7200) && (!away || x.away) ? { photos: [], ...x.f } : null; } catch { return null; } }
+/** Takes the picture inside the app. The phone's own camera app can use so much memory that this page gets closed. */
+async function shoot(f, kind) {
+  keepDraft(); const e = document.createElement('div'); e.className = 'shoot'; let cam = null, done = false;
+  const old = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.setAttribute('capture', 'environment'); i.onchange = () => i.files[0] && snap(f, kind, i.files[0]); keepDraft(true); i.click(); }, close = () => { done = true; cam?.getTracks().forEach(t => t.stop()); e.remove(); removeEventListener('pagehide', close); };
+  e.innerHTML = `<video playsinline muted autoplay></video><p>${kind === 'odo' ? 'Fill the frame with the odometer' : 'Get the gallons, price and total in the frame'}</p><div><button type="button" data-a="x">Cancel</button><button type="button" data-a="go" aria-label="Take the photo" disabled></button><button type="button" data-a="old">Camera app</button></div>`; document.body.append(e); addEventListener('pagehide', close);
+  const v = e.querySelector('video'), go = e.querySelector('[data-a=go]'); e.querySelector('[data-a=x]').onclick = close; e.querySelector('[data-a=old]').onclick = () => { close(); old(); };
+  v.onloadeddata = () => { go.disabled = false; };
+  go.onclick = async () => { go.disabled = true; const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); const b = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92)); close(); if (b) snap(f, kind, new File([b], `${kind}.jpg`, { type: 'image/jpeg' })); else notice('That photo didn\'t work. Try again.'); };
+  try { cam = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 2560 }, height: { ideal: 1440 } } }); if (done) return cam.getTracks().forEach(t => t.stop()); v.srcObject = cam; v.play().catch(() => {}); }
+  catch (x) { if (done) return; e.querySelector('p').textContent = x.name === 'NotAllowedError' ? 'The camera is blocked for this page. Allow it in the browser\'s site settings, or use the camera app.' : 'Can\'t open the camera here. Use the camera app instead.'; }
+}
 async function snap(f, kind, file) {
   const say2 = t => { f.note = t; const n = $('snapNote'); if (n) n.textContent = t; }, old = now() - file.lastModified / 1000 > 1800; say2('Reading the photo…');
   // Never pull the keyboard away from someone typing: just update the other boxes.
   const redraw = () => { if (S.tab !== 'fuel' || S.fill !== f) return; const on = document.activeElement; if (!on?.matches('#sheet input, #sheet select')) return renderTab(); say2(f.note); document.querySelectorAll('#sheet [data-f]').forEach(i => { if (i !== on) i.value = f[i.dataset.f] ?? ''; }); };
   if (old) f.t = file.lastModified / 1000;
   try {
-    const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, c.width, c.height); const px = g.getImageData(0, 0, c.width, c.height), mine = onPhone({ data: px.data, w: c.width, h: c.height }, kind);
+    const bmp = await createImageBitmap(file), k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = bmp.width * k; c.height = bmp.height * k; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, c.width, c.height); const px = g.getImageData(0, 0, c.width, c.height); bmp.close();
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)), ex = old ? null : expectOdo(), r = await fetch(`/api/photo?kind=${kind}${ex ? `&expect=${ex}` : ''}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob, signal: AbortSignal.timeout(150e3) }), j = await r.json(); if (!r.ok) throw new Error(j.error);
     // Both readers' findings are weighed together; either one is enough.
     f.photos.push(j.id); f[kind === 'odo' ? 'odoPic' : 'pump'] = true;
     const mineOnly = kind === 'odo' ? ['odo'] : ['gal', 'price', 'total'], was = () => JSON.stringify(mineOnly.map(x => f[x])); if (!j.failed) { for (const x of mineOnly) if (j[x]) f[x] = j[x]; f.note = 'Double-checking…'; redraw(); }
-    const before = was(), m = await within(mine, 60e3); console.log('[reader]', kind, m.error ?? `${m.items.length} found in ${m.ms} ms`); if (was() !== before) { f.note = 'Kept the numbers you typed.'; return redraw(); }
+    const before = was(), m = !j.failed && j.sure ? { items: [], ms: 0 } : await within(onPhone({ data: px.data, w: c.width, h: c.height }, kind), 60e3); console.log('[reader]', kind, m.error ?? `${m.items.length} found in ${m.ms} ms`); if (was() !== before) { f.note = 'Kept the numbers you typed.'; return redraw(); }
     if (m.items?.length) { const all = [...(j.items ?? []), ...m.items]; delete j.failed; Object.assign(j, { far: false, mended: false, worked: null }, kind === 'odo' ? F.parseOdo(all, ex) : F.parsePump(all)); }
     if (j.failed) f.note = 'Photo kept, but it couldn\'t be read. Type the numbers in.';
     else if (kind === 'odo') { if (j.odo) f.odo = j.odo; f.note = !j.odo ? 'Couldn\'t find the odometer in that photo. Type it in, or try closer.' : j.far ? `That's far from the ${ex.toLocaleString()} I expected. Please check it.` : j.mended ? 'One digit was unclear, so I went by the miles you\'ve driven. Please check it.' : j.sure ? `Read ${j.odo.toLocaleString()}, which fits the miles you've driven.` : 'Check that the odometer is right.'; }
     else { for (const x of ['gal', 'price', 'total']) if (j[x]) f[x] = j[x]; f.note = j.sure ? 'Read all three, and the math adds up.' : j.worked ? `Worked out the ${{ gal: 'gallons', price: 'price', total: 'total' }[j.worked]} from the other two. Please check.` : 'Couldn\'t read it all. Fill in what\'s missing, or try closer.'; }
   } catch (e) { f.note = `Couldn't read that photo: ${e.message}. You can type the numbers in.`; }
-  redraw();
+  keepDraft(); redraw();
 }
 /** Stopped for gas and nothing logged: note the stop, so its gallons and cost can be estimated. */
 function noteFill(at, sec) {
@@ -1261,7 +1275,7 @@ async function saveFill(f) {
   // The app may already have noted this stop on its own.
   const noted = fresh && S.fuel?.list.find(x => x.auto && e.t - x.t < 5400 && x.gps && Math.abs(used.odoM - x.gps.m) < 3000); if (noted) { e.id = noted.id; e.gps = noted.gps; }
   if (fresh && e.full && e.gal) { used.fuel = 0; saveUsed(); compute(); }
-  fuelQ = [...fuelQ.filter(x => x.id !== e.id), e]; keepQ(); S.fill = null; document.activeElement?.blur(); await loadFuel();
+  fuelQ = [...fuelQ.filter(x => x.id !== e.id), e]; keepQ(); S.fill = null; keepDraft(); document.activeElement?.blur(); await loadFuel();
   const x = S.fuel && F.tanks(S.fuel.list.filter(y => y.trip === e.trip)).find(y => y.id === e.id); notice(`${fuelQ.length ? 'Saved on the phone until the laptop\'s back.' : 'Saved.'}${x ? ` ${x.mpg.toFixed(1)} mpg over ${Math.round(x.miles)} miles.` : ''}`, 10); if (S.tab === 'fuel') renderTab();
 }
 // ---- saved trips, and which day to go ----
@@ -2323,3 +2337,4 @@ if (route()) {
   if (S.trip.nav && !qs.has('sim')) startNav(); else compute();
   camera(true); refresh(); loadStops(); placeSights(); setTimeout(loadSights, 3000); loadWork(); loadReport();
 } else { S.trip = null; openTab('plan'); }
+if (savedFill(true)) { S.fill = savedFill(true); keepDraft(); openTab('fuel'); notice('Your phone closed the page during the photo. What you\'d filled in is still here.', 10); }

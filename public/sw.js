@@ -1,5 +1,5 @@
 // Keeps the app opening when the laptop is unreachable. Always prefers fresh files.
-const SHELL = 'shell-22';
+const SHELL = 'shell-23';
 const FILES = ['/', '/app.js', '/style.css', '/borders.js', '/borders.json', '/lands.js', '/aloud.js', '/stories.js', '/stories.json', '/wildlife.js', '/wildlife.json', '/lib/plan.js', '/lib/outlook.js', '/lib/fuel.js', '/lib/days.js', '/lib/places.js', '/vendor/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs', '/vendor/maplibre-gl.css', '/style/positron', '/style/dark', '/icon.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
