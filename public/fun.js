@@ -12,6 +12,10 @@ export function nextPicture(items, d, done) {
   }
   return null;
 }
+/** Something to drive over waits where it was put. While it isn't a good time, it keeps `gap` seconds ahead of the car instead. */
+export const drift = (at, d, speed, ready, gap = 6) => ready ? at : Math.max(at, d + speed * gap);
+/** Which side of the road a place is on: 1 is right, -1 is left. a and b are two points along the road. */
+export const sideOf = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0 ? -1 : 1;
 const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join(''), rnd = (a, b) => (a + Math.random() * (b - a)).toFixed(2);
 const ART = {
   // The deer emoji faces left, so it crosses from the right.

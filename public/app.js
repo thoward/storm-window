@@ -7,7 +7,7 @@ import * as B from '/borders.js';
 import { visits as landVisits } from '/lands.js';
 import { sentences, voiceChoices } from '/aloud.js';
 import * as T from '/stories.js';
-import { nextPicture, show as showFun } from '/fun.js';
+import { drift, nextPicture, show as showFun, sideOf } from '/fun.js';
 import * as W from '/wildlife.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
@@ -496,7 +496,7 @@ function follow(ts) {
   const s = nextStep(), left = s && onRoute ? s.d - S.d : 1e9, zoom = left < 500 ? 16.3 : v > 24 ? 14.2 : v > 13 ? 15 : 16;
   const brg = car ? car.brg + turn(car.brg, heading) * near(0.35) : heading;
   car = { route: r, d, at: to, brg, zoom: car ? car.zoom + (zoom - car.zoom) * near(0.9) : zoom };
-  me.setLngLat(to).setRotation(brg);
+  me.setLngLat(to).setRotation(brg); if (d !== null) rollGoodies(d);
   // Nobody has touched the map for a bit: go back to following.
   if (S.view !== 'drive' && S.scrub === null && !touching && !S.tab && v > 4 && performance.now() - leftAt > (S.view === 'free' ? 10e3 : 30e3)) { S.view = 'drive'; renderButtons(); }
   if (S.view !== 'drive' || S.scrub !== null || touching) { drawn = null; return; }
@@ -1627,8 +1627,8 @@ async function watchSights() {
       const s2 = nextStep(); if (s2 && s2.d - S.d < v * 45) return;
       sightAt = now(); tellSight({ id: favKey(p) }, 'told');
       const exit = x.step?.exits ? `exit ${x.step.exits.split(';')[0]}` : 'the turn', extra = Math.round(x.sec / 60), hr = hoursAt(p, S.plan.sched.eta(p.d)), min = L.usualMinutes(p.uses);
-      offer(`One of your favorites is ahead: ${p.name}. ${p.note ? `${p.note.replace(/[.!?]*$/, '')}. ` : ''}${hr.open === null && p.uses.includes('food') ? 'Its hours aren\'t listed. ' : ''}${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}${extra > 2 ? `, about ${extra} extra minutes of driving` : ''}.`,
-        `★ ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, min); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, min)], ['Not today', () => {}]], 60);
+      roadside(p, '⭐', () => offer(`One of your favorites is ahead: ${p.name}. ${p.note ? `${p.note.replace(/[.!?]*$/, '')}. ` : ''}${hr.open === null && p.uses.includes('food') ? 'Its hours aren\'t listed. ' : ''}${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}${extra > 2 ? `, about ${extra} extra minutes of driving` : ''}.`,
+        `★ ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, min); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, min)], ['Not today', () => {}]], 60));
       return;
     }
     for (const p of quiet ? [] : [...tips, ...near]) {
@@ -1640,8 +1640,8 @@ async function watchSights() {
       const s2 = nextStep(); if (s2 && s2.d - S.d < v * 45) return;
       sightAt = now(); tellSight(p, 'told');
       const beside = besideStop(p), exit = x.step?.exits ? `exit ${x.step.exits.split(';')[0]}` : 'the turn', extra = Math.max(1, Math.round(x.sec / 60));
-      offer(`Possible stop: ${p.name}. ${firstLine(p)} ${beside ? `It's close to your stop at ${beside.name}. ` : ''}It adds about ${extra} minute${extra > 1 ? 's' : ''} of driving, and maybe ${spokenSpan(p.min * 60)} there. ${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}.`,
-        `🔭 ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => { tellSight(p, 'no'); if (p.type === 'tip') tipStatus(+p.id.slice(4), 'no'); }]], 60);
+      roadside(p, '🔭', () => offer(`Possible stop: ${p.name}. ${firstLine(p)} ${beside ? `It's close to your stop at ${beside.name}. ` : ''}It adds about ${extra} minute${extra > 1 ? 's' : ''} of driving, and maybe ${spokenSpan(p.min * 60)} there. ${exit[0].toUpperCase()}${exit.slice(1)}, in ${spokenMiles(x.exit - S.d)}.`,
+        `🔭 ${p.name} · ${exit} in ${miles(x.exit - S.d)} · +${span(x.sec)}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${p.name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => { tellSight(p, 'no'); if (p.type === 'tip') tipStatus(+p.id.slice(4), 'no'); }]], 60));
       return;
     }
   } finally { sightTrying = false; }
@@ -2220,10 +2220,42 @@ async function placeTales() {
 }
 /** Starts one when its place is near and nothing else needs your ears. */
 function watchTales() {
-  if (!S.set.stories || S.trip.paused || reading || waiting.length || window.speechSynthesis?.speaking || now() < tales.quiet || talking.length || Date.now() - saidAt < 3000 || now() - tales.last < 60 || (S.gps?.speed ?? 0) < 8) return;
-  const step = nextStep(); if (step && step.d - S.d < S.gps.speed * 45) return;
-  const x = T.pick(tales.list, S.d, new Set([...tales.told, ...tales.passed])); if (!x) return;
-  if (talksFirst()) return tellTale(x.s); tales.passed.add(x.s.id); tales.last = now(); taleCard(x.s, false, false, true); tales.offer = setTimeout(() => taleCard(null), 90e3); // shown once; still in the list if it's ignored
+  if (!S.set.stories || S.trip.paused || reading || now() < tales.quiet || now() - tales.last < 60 || (S.gps?.speed ?? 0) < 8) return dropGoodie('story');
+  const done = new Set([...tales.told, ...tales.passed]), x = T.pick(tales.list, S.d, done) ?? T.pick(tales.list, S.d + 1.2 * MI, done); if (!x) return dropGoodie('story');
+  const ready = () => { const step = nextStep(); return hushed() && !(step && step.d - S.d < S.gps.speed * 45); };
+  if (goodiesOn()) return putGoodie({ id: 'story', key: x.s.id, icon: '📖', d: x.start, ready, hit: () => startTale(x.s) });
+  if (S.d >= x.start && ready()) startTale(x.s);
+}
+function startTale(s) {
+  if (talksFirst()) return tellTale(s); tales.passed.add(s.id); tales.last = now(); taleCard(s, false, false, true); tales.offer = setTimeout(() => taleCard(null), 90e3); // shown once; still in the list if it's ignored
+}
+// ---- goodies: something on the road ahead that you drive over, and that's what sets it off ----
+const goodies = new Map(), goodiesOn = () => !!S.set.fun && !document.hidden && onRoute;
+/** Nobody's talking, and nobody just was. */
+const hushed = () => !waiting.length && !talking.length && !window.speechSynthesis?.speaking && Date.now() - saidAt >= 3000;
+/** g: {id, key, icon, d, side, ready(), hit()}. Always appears a few seconds ahead, so it can be seen coming. */
+function putGoodie(g) {
+  if (goodies.get(g.id)?.key === g.key) return; dropGoodie(g.id); const e = el('goodie', `<b>${g.icon}</b>`); e.setAttribute('aria-hidden', 'true');
+  g.route = route(); g.d = Math.max(g.d, S.d + S.gps.speed * 8); g.until = now() + 90; g.mark = new maplibregl.Marker({ element: e, offset: [(g.side ?? 0) * 58, 0] }).setLngLat(P.pointAt(route(), g.d)).addTo(map); goodies.set(g.id, g); if (g.id === 'story') loadSingers();
+}
+function dropGoodie(id) { const g = goodies.get(id); if (g) { g.mark.remove(); goodies.delete(id); } }
+function rollGoodies(d) {
+  if (!goodies.size) return; const r = route(); if (!r || !S.nav || !S.gps || S.trip.paused || !onRoute) return [...goodies.keys()].forEach(dropGoodie);
+  for (const g of [...goodies.values()]) {
+    const v = S.gps.speed ?? 0, ok = g.side && now() > g.until || g.ready(); // a place can't wait forever: its exit is coming
+    if (g.route !== r) { g.route = r; g.d = d + v * 8; g.mark.setLngLat(P.pointAt(r, Math.min(g.d, r.dist))); } // rerouted
+    const at = drift(g.d, d, v, ok);
+    if (at !== g.d) { g.d = at; g.mark.setLngLat(P.pointAt(r, Math.min(at, r.dist))); }
+    g.mark.getElement().style.visibility = map.getZoom() < 11.5 ? 'hidden' : '';
+    if (!g.woke && g.d - d < v * (+S.set.lead / 1000 + 0.3)) { g.woke = true; if (S.set.voice && g.ready()) soundLead(() => { soundAt = now(); }); } // speakers are awake by the time you reach it
+    if (d < g.d || !ok) continue;
+    goodies.delete(g.id); if (g.side) { g.mark.getElement().classList.add('got'); setTimeout(() => g.mark.remove(), 700); } else g.mark.remove(); g.hit();
+  }
+}
+/** Says something about a place as you pass a marker on its side of the road, or right away without the map. */
+function roadside(p, icon, tell) {
+  if (!goodiesOn()) return tell(); const r = route(), d = S.d + S.gps.speed * 20;
+  putGoodie({ id: 'place', key: p.id ?? p.name, icon, d, side: sideOf(P.pointAt(r, d), P.pointAt(r, Math.min(r.dist, d + 200)), [p.lon, p.lat]), ready: hushed, hit: () => { if (S.nav) tell(); } });
 }
 function tellTale(s, extra = false) {
   if (!window.speechSynthesis) return; stopReading(); tales.told.add(s.id); try { localStorage.setItem('talesTold', JSON.stringify([...tales.told].slice(-500))); } catch {}
@@ -2341,7 +2373,7 @@ function onFix(g) {
     if (g.speed > 11 && dt > 0 && dt < 20 && S.d > before && S.d - before < 60 * dt) { paceAcc.real += dt; paceAcc.model += P.modelTime(route(), S.d) - P.modelTime(route(), before); }
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
     if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
-    speakGuidance(); watchBorders(); watchLands(); watchTales(); watchLimits(); watchWild(); watchPictures();
+    speakGuidance(); watchBorders(); watchLands(); watchTales(); rollGoodies(S.d); watchLimits(); watchWild(); watchPictures();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     if (g.speed > 13) for (const w of S.work) {
       if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;
@@ -2363,7 +2395,7 @@ function startNav() {
   if (S.gps) { match(true); if (offCount) { onRoute = false; reroute(); } }
   compute(); refresh(true); camera();
 }
-function endNav() { S.nav = false; if (S.trip) { S.trip.nav = false; S.trip.paused = null; } showMenu(false); S.view = 'overview'; S.d = 0; speeding.over = false; renderGauge(); lock?.release().catch(() => {}); saveTrip(); setScrub(null); compute(); camera(); }
+function endNav() { S.nav = false; [...goodies.keys()].forEach(dropGoodie); if (S.trip) { S.trip.nav = false; S.trip.paused = null; } showMenu(false); S.view = 'overview'; S.d = 0; speeding.over = false; renderGauge(); lock?.release().catch(() => {}); saveTrip(); setScrub(null); compute(); camera(); }
 $('bGo').onclick = () => S.editDay ? backToToday() : S.nav ? endNav() : startNav();
 
 let gpsProblem = '';
