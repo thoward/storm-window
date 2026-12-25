@@ -1266,6 +1266,18 @@ function twinkle() {
   [[0.2, 420], [0.68, 560]].forEach(([at, hz]) => { const o = audio.createOscillator(), g = audio.createGain(), t = t0 + at; o.frequency.setValueAtTime(hz, t); o.frequency.exponentialRampToValueAtTime(hz * 2.2, t + 0.11); o.connect(g).connect(audio.destination); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.08, t + 0.02); g.gain.exponentialRampToValueAtTime(0.001, t + 0.13); o.start(t); o.stop(t + 0.16); });
   return 1500;
 }
+/** Two unhurried taps on a wooden box, quiet ones: the pause before the rest of a story. Returns how long they take. */
+function knock(ctx = audio) {
+  if (!ctx || ctx === audio && ctx.state !== 'running') return 0; if (ctx === audio) soundAt = now();
+  const thud = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.02), ctx.sampleRate), x = thud.getChannelData(0); for (let i = 0; i < x.length; i++) x[i] = (Math.random() * 2 - 1) * (1 - i / x.length) ** 3;
+  [[0, 392, 1], [0.42, 330, 0.8]].forEach(([at, hz, v]) => {
+    const t = ctx.currentTime + 0.03 + at, soft = ctx.createBiquadFilter(); soft.type = 'lowpass'; soft.frequency.value = 1500; soft.connect(ctx.destination);
+    // Wood rings briefly at uneven steps above its main note.
+    [[1, 0.16, 0.13], [2.57, 0.05, 0.06], [4.2, 0.02, 0.035]].forEach(([k, vol, len]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(hz * k * 1.04, t); o.frequency.exponentialRampToValueAtTime(hz * k, t + 0.03); o.connect(g).connect(soft); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * v, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0004, t + len); o.start(t); o.stop(t + len + 0.02); });
+    const n = ctx.createBufferSource(), g = ctx.createGain(); n.buffer = thud; g.gain.value = 0.06 * v; n.connect(g).connect(soft); n.start(t);
+  });
+  return 700;
+}
 // Three voices singing "Story time!" in harmony, made by tools/storytime.py. If it can't load, the narrator says the words.
 let singers = null, singing = null;
 const loadSingers = async () => { try { singers ??= await audio.decodeAudioData(await (await fetch('/storytime.mp3')).arrayBuffer()); } catch {} };
@@ -2303,6 +2315,9 @@ function tellTale(s, extra = false) {
 }
 function taleDone(s, extra) {
   tales.last = now(); if (extra || !s.more) return taleCard(null);
+  if (talksFirst()) { // hands off all the way: a breath, a soft knock on wood, and on with the rest. Skip still works, and directions go first
+    taleCard(s); const on = () => hushed() ? tellTale(s, true) : (tales.offer = setTimeout(on, 1000)); tales.offer = setTimeout(() => { const ms = knock(); tales.offer = setTimeout(on, ms + 1300); }, 1400); return;
+  }
   taleCard(s, false, true); clearTimeout(tales.offer); tales.offer = setTimeout(() => { if (!reading) taleCard(null); }, 20000);
 }
 function taleCard(s, extra, over, ask = false) {
@@ -2509,7 +2524,7 @@ function putBack(c) {
 /** Nothing to interrupt. While driving, only if this phone has shown it can speak after a reload without being touched. */
 let touchedAt = 0; addEventListener('pointerdown', () => { touchedAt = now(); }, true);
 function lull() {
-  if (reading || !hushed() || goodies.size || !$('notice').hidden || !$('sheet').hidden || !$('menu').hidden || S.scrub !== null || playing || dragging || touching || now() - touchedAt < 15 || S.fill || rerouting || editTimer) return false;
+  if (reading || document.querySelector('.tale:not(.visit)') || !hushed() || goodies.size || !$('notice').hidden || !$('sheet').hidden || !$('menu').hidden || S.scrub !== null || playing || dragging || touching || now() - touchedAt < 15 || S.fill || rerouting || editTimer) return false;
   if (!S.nav) return true; const step = nextStep(); return localStorage.getItem('soundFree') === '1' && !!S.gps && now() - S.gps.t < 5 && onRoute && !(step && step.d - S.d < Math.max(S.gps.speed ?? 0, 8) * 60);
 }
 /** After the app reloads itself, before any touch: is sound allowed? The browser's own refresh button is stricter, so it doesn't count. */
@@ -2554,7 +2569,7 @@ function watchGps() {
 }
 
 // ---- boot ----
-window.app = { S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
+window.app = { knock, stopReading, S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
 if (S.set.game === 2) { S.set.game = 1; S.set.fun = 0; saveSettings(); } // from when only the deer had a switch // handy in the console
 applyTheme(); render(); startGps();
 // New versions download in the background (sw.js). A finished one swaps itself in at a quiet moment, or when you tap Reload.
