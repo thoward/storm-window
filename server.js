@@ -799,14 +799,14 @@ async function dayPlan() {
 const dayView = async () => { const p = await dayPlan(); return { ...p, open: !!days.open, days: p.days.map(({ ahead, ...d }) => d) }; };
 async function apiDays(b) {
   const id = () => Math.random().toString(36).slice(2, 10), i = days.list.findIndex(d => d.id === b.id), day = days.list[i], made = trip => ({ id: id(), at: now(), wake: 7, trip }), label = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  const need = () => { if (!day) throw new HttpError(404, 'That day is gone'); };
+  const need = () => { if (!day) throw new HttpError(404, 'That stage is gone'); };
   if (b.do === 'load') { need(); return { id: day.id, trip: day.trip, wake: day.wake, start: (await dayPlan()).days[i]?.start ?? null }; }
   // A drive with no plan of days becomes a trip of one, so it ends with a card and is kept.
   if (b.do === 'solo') { const trip = template(b.trip); if (days.list.length || !trip) throw new HttpError(409, 'There\'s a trip already'); days.list = [{ ...made(trip), left: b.left ? num(b.left, 1e9, now() + 60, 'time') : now() }]; days.cur = 0; days.name = ''; days.open = true; }
   // Stopping short: what was driven ends here, and the rest becomes the next leg.
   else if (b.do === 'split') {
-    need(); if (i !== days.cur) throw new HttpError(409, 'That isn\'t the leg you\'re driving'); const at = place(b.at), here = { name: label(b.at.name) || townNear(at.lon, at.lat) || 'Here', lon: at.lon, lat: at.lat }, t = template(day.trip), live = await liveTrip(), d = project(t.route, [at.lon, at.lat]).d;
-    if (d < 1000 || d > t.route.dist - 1000) throw new HttpError(409, 'You\'re too close to the start or end of this leg to split it');
+    need(); if (i !== days.cur) throw new HttpError(409, 'That isn\'t the stage you\'re driving'); const at = place(b.at), here = { name: label(b.at.name) || townNear(at.lon, at.lat) || 'Here', lon: at.lon, lat: at.lat }, t = template(day.trip), live = await liveTrip(), d = project(t.route, [at.lon, at.lat]).d;
+    if (d < 1000 || d > t.route.dist - 1000) throw new HttpError(409, 'You\'re too close to the start or end of this stage to split it');
     const more = (live?.day === day.id ? template(live)?.stops ?? [] : []).filter(s => !t.stops.some(x => x.id === s.id)).map(s => ({ ...s, d: project(t.route, [s.lon, s.lat]).d })), stops = [...t.stops, ...more].sort((x, y) => x.d - y.d), [r1, r2] = cut(t.route, d), next = stops.filter(s => s.d > d + 500).map(s => ({ ...s, d: s.d - d })); r2.legEnds = [...next.map(s => s.d), r2.dist];
     day.trip = { ...t, to: here, stops: stops.filter(s => s.d <= d + 500), route: r1 }; day.at = now(); day.done = { start: day.left ?? now(), end: now() }; days.list.splice(i + 1, 0, made({ ...t, from: here, stops: next, route: r2 }));
   }
@@ -814,12 +814,12 @@ async function apiDays(b) {
     const trip = template(b.saved ? findSaved(b.saved)?.trip : b.trip); if (!trip) throw new HttpError(400, 'That route can\'t be added');
     // Adding to a plain route turns it into day 1.
     if (!days.list.length) { const live = template(await liveTrip()); if (live && !b.alone) { days.list.push(made(live)); days.cur = 0; } } days.list.push(made(trip));
-  } else if (b.do === 'save') { need(); if (i <= days.cur) throw new HttpError(409, 'That day has started already'); const trip = template(b.trip); if (!trip) throw new HttpError(400, 'Nothing to save'); Object.assign(day, { trip, at: now() }); if (Number.isFinite(b.wake) && b.wake >= 0 && b.wake < 24) day.wake = b.wake; }
+  } else if (b.do === 'save') { need(); if (i <= days.cur) throw new HttpError(409, 'That stage has started already'); const trip = template(b.trip); if (!trip) throw new HttpError(400, 'Nothing to save'); Object.assign(day, { trip, at: now() }); if (Number.isFinite(b.wake) && b.wake >= 0 && b.wake < 24) day.wake = b.wake; }
   else if (b.do === 'wake') { need(); day.wake = num(b.wake, 0, 23.99, 'hour'); }
-  else if (b.do === 'left') { need(); if (b.at != null) { if (i > days.cur) throw new HttpError(409, 'That day hasn\'t started'); day.left = num(b.at, 1e9, now(), 'time'); if (day.done) day.done.start = day.left; } else if (i === days.cur) day.left ??= now(); } // `at` corrects it
+  else if (b.do === 'left') { need(); if (b.at != null) { if (i > days.cur) throw new HttpError(409, 'That stage hasn\'t started'); day.left = num(b.at, 1e9, now(), 'time'); if (day.done) day.done.start = day.left; } else if (i === days.cur) day.left ??= now(); } // `at` corrects it
   else if (b.do === 'done') { need(); day.done = b.undo ? null : { start: num(b.start ?? day.left ?? now(), 1e9, 4e9, 'time'), end: num(b.end ?? now(), 1e9, 4e9, 'time') }; }
-  else if (b.do === 'start') { need(); if (i < days.cur) throw new HttpError(409, 'That day is behind you'); const was = days.list[days.cur]; if (i > days.cur) { was.done ??= { start: was.left ?? now(), end: now() }; drive.arrive = null; } days.cur = i; day.done = null; }
-  else if (b.do === 'drop') { need(); if (i <= days.cur) throw new HttpError(409, 'Only days ahead can be removed'); days.list.splice(i, 1); }
+  else if (b.do === 'start') { need(); if (i < days.cur) throw new HttpError(409, 'That stage is behind you'); const was = days.list[days.cur]; if (i > days.cur) { was.done ??= { start: was.left ?? now(), end: now() }; drive.arrive = null; } days.cur = i; day.done = null; }
+  else if (b.do === 'drop') { need(); if (i <= days.cur) throw new HttpError(409, 'Only stages ahead can be removed'); days.list.splice(i, 1); }
   else if (b.do === 'name') days.name = label(b.name);
   else if (b.do === 'clear') { days.list = []; days.cur = 0; days.name = ''; days.open = false; }
   await writeAtomic(DAYS, JSON.stringify(days)); plotted = null; return { ...await dayView(), id: days.list.at(-1)?.id };

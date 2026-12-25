@@ -56,13 +56,13 @@ function trip() {
   const weather = x => { if (x.wx?.length) { head('Weather when they get there'); for (const w of x.wx) row(w.icon, `${w.town || 'On the road'}${w.temp === null ? '' : `, ${deg(w.temp)}F`}`, [w.text, w.at && clock(w.at)].filter(Boolean).join(' · '), w); } };
   const today = () => { plan(line); if (here?.arrive && line.to) row('🏁', line.to, `about ${clock(here.arrive)}`); if (line.roads?.length) { head('What road crews report'); for (const r of line.roads) row(r.sev >= 4 ? '⛔' : '⚠️', r.text, [r.road, r.town].filter(Boolean).join(' · ')); } weather(line); };
   if (days.length > 1 && !whole) {
-    const d = days[pick ?? cur] ?? days[0], i = days.indexOf(d), l = (line.been ?? []).filter(b => b.from >= (d.start ?? 0) - 60 && b.from < (d.state === 'done' ? (d.end ?? 0) + 1 : Infinity)); if (d.state !== 'next') { if (l.length) head(i === cur ? 'So far today' : 'Stops'); gone(l); } if (i === cur) { head('Coming up'); today(); } if (d.state === 'next') { head('The plan'); if (d.stops?.length || d.risks?.length) plan(d); else row('🚗', 'No stops planned yet', ''); if (d.sev === null) head('No forecast yet'); weather(d); }
+    const d = days[pick ?? cur] ?? days[0], i = days.indexOf(d), l = (line.been ?? []).filter(b => b.from >= (d.start ?? 0) - 60 && b.from < (d.state === 'done' ? (d.end ?? 0) + 1 : Infinity)); if (d.state !== 'next') { if (l.length) head(i === cur ? 'So far on this stage' : 'Stops'); gone(l); } if (i === cur) { head('Coming up'); today(); } if (d.state === 'next') { head('The plan'); if (d.stops?.length || d.risks?.length) plan(d); else row('🚗', 'No stops planned yet', ''); if (d.sev === null) head('No forecast yet'); weather(d); }
   } else if (days.length > 1) {
     const cut = i => days[i]?.start ?? Infinity; let from = 0;
     days.forEach((d, i) => {
       const upto = i <= cur || d.state === 'done' ? cut(i + 1) : 0, end = d.state === 'done' && d.end ? d.end + 1 : upto, l = (line.been ?? []).filter(b => b.from >= from && b.from < Math.max(end, from)); if (d.state !== 'next') from = Math.max(end, from);
       const box = document.createElement('details'), sum = document.createElement('summary'), t = document.createElement('b'), n = document.createElement('span'); box.open = opened.has(i) ? opened.get(i) : d.state === 'now'; box.ontoggle = () => opened.set(i, box.open);
-      t.textContent = `Day ${i + 1}${d.state === 'now' ? ' · today' : d.state === 'done' ? ' ✓' : ''}: ${d.from} → ${d.to}`; n.textContent = [day(d.start ?? d.end), mi(d.dist), d.state === 'done' ? d.end && `arrived ${clock(d.end)}` : d.end && `arriving about ${clock(d.state === 'now' && here?.arrive ? here.arrive : d.end)}`].filter(Boolean).join(' · '); sum.append(t, n); box.append(sum);
+      t.textContent = `Stage ${i + 1}${d.state === 'now' ? ' · now' : d.state === 'done' ? ' ✓' : ''}: ${d.from} → ${d.to}`; n.textContent = [day(d.start ?? d.end), mi(d.dist), d.state === 'done' ? d.end && `arrived ${clock(d.end)}` : d.end && `arriving about ${clock(d.state === 'now' && here?.arrive ? here.arrive : d.end)}`].filter(Boolean).join(' · '); sum.append(t, n); box.append(sum);
       const keep = out.length; if (d.state !== 'next') gone(l); if (d.state === 'now') { if (l.length) head('Coming up'); today(); } if (d.state === 'next') { plan(d); if (d.sev === null) head('No forecast yet'); weather(d); } const mine = out.splice(keep); if (!mine.length) { const p = document.createElement('p'); p.textContent = 'No stops noted.'; mine.push(p); } box.append(...mine); out.push(box);
     });
   } else {
@@ -164,7 +164,7 @@ function showTales() {
   $('along').hidden = !hears; $('along').setAttribute('aria-pressed', tales.along); $('along').textContent = tales.along ? '🎧 Listening along. Turn off' : '🎧 Listen along'; $('alongNote').textContent = !hears ? 'This browser can\'t read aloud, but you can read them all here.' : tales.along ? 'When a story starts in the car, it starts here too. Keep this page open.' : `Hear each story as it plays in ${who || 'the driver'}'s car.`;
   const open = new Set([...document.querySelectorAll('#taleList details[open]')].map(d => d.dataset.id)), out = [], told = tales.list.filter(x => x.told).sort((a, b) => b.told - a.told), left = tales.list.filter(x => !x.told);
   const item = x => { const d = el('details'), s = el('summary'); d.dataset.id = x.id; d.open = open.has(x.id); s.append(el('b', x.title), el('span', [x.place, x.told && `played ${clock(x.told)}`].filter(Boolean).join(' · '))); d.append(s); for (const p of [...x.text, ...x.more]) d.append(el('p', p)); if (hears) d.append(tales.playing?.x.id === x.id ? btn('⏹ Stop', stop) : btn('▶ Listen', () => play(x))); const src = el('small', 'Sources: '); x.src.forEach(([n, u], i) => { if (i) src.append(', '); if (!/^https:/.test(u)) return src.append(n); const a = el('a', n); a.href = u; a.target = '_blank'; a.rel = 'noopener noreferrer'; src.append(a); }); d.append(src); return d; };
-  if (told.length) out.push(el('h3', 'Played so far'), ...told.map(item)); let day; if (left.length) { const all = el('details', '', 'all'); all.dataset.id = '*'; all.open = open.has('*') || !told.length && left.length < 6; all.append(el('summary', `More along this trip (${left.length})`)); for (const x of left) { if (x.day && x.day !== day) all.append(el('h3', `Day ${day = x.day}`)); all.append(item(x)); } out.push(all); }
+  if (told.length) out.push(el('h3', 'Played so far'), ...told.map(item)); let day; if (left.length) { const all = el('details', '', 'all'); all.dataset.id = '*'; all.open = open.has('*') || !told.length && left.length < 6; all.append(el('summary', `More along this trip (${left.length})`)); for (const x of left) { if (x.day && x.day !== day) all.append(el('h3', `Stage ${day = x.day}`)); all.append(item(x)); } out.push(all); }
   if (!out.length) out.push(el('p', tales.at ? 'No stories on this trip yet.' : 'Looking…')); const y = $('tales').scrollTop; $('taleList').replaceChildren(...out); $('tales').scrollTop = y;
 }
 $('along').onclick = () => { tales.along = !tales.along; if (!tales.along) return stop(); const x = tales.list.find(x => x.id === tales.now); if (x) play(x); else { speechSynthesis.speak(new SpeechSynthesisUtterance('Listening along.')); showTales(); } };
@@ -178,7 +178,7 @@ function choose(p) {
   $('pName').value = p.name ?? ''; $('found').replaceChildren(); $('tipNote').textContent = '';
   // How far out of the way is it? Checked now so the answer's ready by the time they send.
   p.check = fetch(`${base}/detour?${new URLSearchParams({ lat: p.lat, lon: p.lon })}`).then(r => r.ok ? r.json() : null).catch(() => null).then(j => {
-    p.extra = j?.min ?? null; if (picked === p) $('pOff').textContent = !j || j.off === null ? '' : j.min === null ? 'Not near the current route. It\'ll be saved for a later leg.' : `Adds about ${mins(j.min)} of driving.`;
+    p.extra = j?.min ?? null; if (picked === p) $('pOff').textContent = !j || j.off === null ? '' : j.min === null ? 'Not near the current route. It\'ll be saved for a later stage.' : `Adds about ${mins(j.min)} of driving.`;
   });
   $('pOff').textContent = 'Checking the drive…';
 }
@@ -210,7 +210,7 @@ let framed = false; const show1 = () => { follow = false; framed = true; fit(sho
 function slider() {
   track = tripDays(line, here, now()); const list = shown(), many = track.length > 1; $('days').hidden = !many; $('time').hidden = !list.length; if (!list.length) return;
   const d = list[0], n = track.indexOf(d); $('prev').disabled = whole || n <= 0; $('next').disabled = whole || n >= track.length - 1; $('whole').setAttribute('aria-pressed', whole);
-  $('leg').textContent = whole ? `${track[0].from.split(',')[0]} to ${track.at(-1).to.split(',')[0]}` : `Day ${d.i + 1} of ${track.length}${d.state === 'now' ? ' · today' : ` · ${T(d.t0, { weekday: 'short' })}`}`;
+  $('leg').textContent = whole ? `${track[0].from.split(',')[0]} to ${track.at(-1).to.split(',')[0]}` : `Stage ${d.i + 1} of ${track.length}${d.state === 'now' ? ' · now' : ` · ${T(d.t0, { weekday: 'short' })}`}`;
   ruler = scale(list); if (when !== null && !list.some(d => when >= d.t0 && when <= d.t1)) when = null; const t = when ?? rest(list);
   if (document.activeElement !== $('slide') || when === null) $('slide').value = Math.round(ruler.where(t) * 1000); paint(); say(t);
 }
