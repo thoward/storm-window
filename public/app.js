@@ -725,7 +725,6 @@ function renderMenu() {
 $('bMenu').onclick = () => showMenu($('menu').hidden);
 map.on('click', () => showMenu(false));
 new ResizeObserver(() => document.documentElement.style.setProperty('--dock', `${$('dock').offsetHeight}px`)).observe($('dock'));
-new ResizeObserver(() => document.documentElement.style.setProperty('--side', `${$('side').offsetHeight}px`)).observe($('side'));
 new ResizeObserver(() => document.documentElement.style.setProperty('--ban', `${$('banner').offsetHeight}px`)).observe($('banner'));
 /** How far to the next truck stop, rest area and road work. */
 function renderNear() {
