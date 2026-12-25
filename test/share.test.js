@@ -100,3 +100,14 @@ test('friends get the story playing in the car, and never while the car is parke
   const got = talesFor({ route: r }, null, null, list, b.told()); assert.deepEqual(got.map(x => x.id), ['echo']); assert.ok(got[0].told); assert.ok(!('at' in got[0]));
   assert.deepEqual(talesFor({ route: r }, { days: [{ id: 'a', state: 'done' }, { id: 'b', state: 'now' }] }, () => null, list).map(x => [x.id, x.day]), [['echo', 2]]);
 });
+
+import { wholeTrip } from '../lib/share.js';
+test('an exact link sees the road to the door; a general one sees nothing pinned near either end, even where the road loops back', () => {
+  // West for 100 km, two of them past the house, then back to it.
+  const xs = [...Array.from({ length: 101 }, (_, i) => i * 1000), 99000, 98000], coords = xs.map((x, i) => [-100 - x / 84000, i > 100 ? 41.002 : 41]), cumD = xs.map((_, i) => i * 1000), r = { id: 'r', coords, cumD, dist: cumD.at(-1) }, door = coords.at(-1);
+  const trip = { route: r, to: { name: '12 Home St', lon: door[0], lat: door[1] } }, pt = c => ({ lon: c[0], lat: c[1] }), ahead = { id: 'r', segs: [{ a: 0, b: r.dist, sev: 1 }], wx: [{ ...pt(door), at: 5 }, { ...pt(coords[50]), at: 3 }], risks: [{ ...pt(door), at: 5 }], stops: [], roads: [], path: [{ ...pt(door), t: 9, d: r.dist }, { ...pt(coords[50]), t: 5, d: 50000 }] };
+  const been = { trail: [[...coords[0], 1], [...coords[20], 2]], stops: [{ ...pt(coords[0]), name: 'My garage', town: 'X', from: 0, to: 1 }] }, go = hide => wholeTrip(trip, ahead, been, { here: pt(coords[20]), area: false, hide }, () => 'Portland, OR');
+  const far = c => { const k = Math.cos(41 * Math.PI / 180) * 111195; return Math.min(...[door, coords[0]].map(e => Math.hypot((c[0] - e[0]) * k, (c[1] - e[1]) * 111195))); }, open = go(false), shut = go(true);
+  assert.ok(far(open.line.at(-1)) < 20); assert.equal(open.wx.length, 2); assert.equal(open.been.length, 1); assert.equal(open.trail.length, 2);
+  const seen = [...shut.line, ...shut.road.flatMap(s => s.line), ...shut.trail, ...[...shut.wx, ...shut.risks, ...shut.path, ...shut.been].map(p => [p.lon, p.lat])]; assert.ok(shut.line.length > 50); assert.ok(seen.every(c => far(c) > 4900)); assert.ok(!JSON.stringify(shut).includes('garage')); assert.equal(shut.to, 'Portland, OR');
+});
