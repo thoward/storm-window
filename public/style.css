@@ -248,3 +248,10 @@ summary { padding: 14px 0; font-weight: 600; cursor: pointer; }
 .fin ol { margin: 12px 0 0; padding: 0; list-style: none; font-size: 15px; } .fin li { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; text-align: left; border-top: 1px solid var(--line); }
 .fin .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } .fin .acts button { flex: 1 1 40%; } .fin .acts .primary { flex-basis: 100%; }
 @media (prefers-reduced-motion: reduce) { .finish, .fin .sts span { animation: none; } }
+
+/* Between trips: the map and the sky, with the ways to begin along the bottom. */
+#bRec, #tabs [data-tab=past] { display: none; } body.idle #bRec, body.idle #tabs [data-tab=past] { display: block; }
+body.idle #eta, body.idle #stripRow, body.idle #tabs [data-tab=ahead], body.idle #tabs [data-tab=stops], body.idle #tabs [data-tab=depart], body.idle #tabs [data-tab=routes] { display: none; } body.idle #tabs button { min-height: 52px; }
+.dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: #e5484d; } .row .ic .dot { width: 20px; height: 20px; }
+.sky { display: flex; gap: 12px; align-items: center; } .sky > i { font-style: normal; font-size: 40px; line-height: 1; } .sky b { display: block; font-size: 20px; } #where .rec { color: var(--ink); margin-top: 4px; } #where .warn { color: var(--ink); font-weight: 650; margin-top: 4px; }
+.fin p input { width: 100%; text-align: center; }
