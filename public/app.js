@@ -10,6 +10,7 @@ import * as T from '/stories.js';
 import { drift, nextPicture, nextView, show as showFun, sideOf } from '/fun.js';
 import * as W from '/wildlife.js';
 import * as Rn from '/rain.js';
+import * as H from '/here.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
 
@@ -1401,7 +1402,7 @@ async function startDay(id, label) {
 /** Arrived: close the day and offer the next one. */
 function dayDone() {
   const v = S.days, i = v?.days.findIndex(d => d.id === S.trip.day) ?? -1; if (i < 0) return; api('/api/days', { do: 'done', id: S.trip.day }, 15e3).then(j => { S.days = j; render(); }, () => {});
-  const n = v.days[i + 1]; if (n) ask(`Day ${i + 1} done. Next: ${n.to}, ${miles(n.dist)}.`, [['See days', () => { if (S.tab !== 'days') openTab('days'); }]], 300); else notice('That\'s the whole trip. You made it!', 20);
+  if (!v.days[i + 1]) notice('That\'s the whole trip. You made it!', 20);
 }
 const keepRecent = () => api('/api/saved', { do: 'recent', trip: S.trip }, 15e3).then(j => { S.savedList = j; }).catch(() => {});
 function openLook(x) { S.look = { ...x }; S.tab = 'saved'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons(); loadLook(S.look); }
@@ -2138,6 +2139,7 @@ function renderBanner() {
     const off = S.gps ? P.project(route(), [S.gps.lon, S.gps.lat]).off : 0;
     $('bdist').textContent = 'Paused'; $('btext').textContent = `Tap here to resume${off > 400 ? ` · ${miles(off)} from your route` : ''}`; $('lanes').textContent = ''; return;
   }
+  if (visit) { $('arrow').style.visibility = 'hidden'; $('bdist').textContent = `At ${visit.name}`; $('btext').textContent = 'Directions come back when you leave'; $('lanes').textContent = ''; return; }
   $('arrow').style.visibility = !onRoute || !S.gps ? 'hidden' : '';
   if (!onRoute || !S.gps) { $('bdist').textContent = S.gps ? (rerouting ? 'Rerouting…' : 'Off route') : 'Waiting for GPS'; $('btext').textContent = S.gps ? 'Follow the road while I find a new route' : 'Allow location access if asked'; $('lanes').textContent = ''; return; }
   if (!s) return;
@@ -2304,7 +2306,7 @@ function taleDone(s, extra) {
   taleCard(s, false, true); clearTimeout(tales.offer); tales.offer = setTimeout(() => { if (!reading) taleCard(null); }, 20000);
 }
 function taleCard(s, extra, over, ask = false) {
-  clearTimeout(tales.offer); document.querySelector('.tale')?.remove(); if (!s) return;
+  clearTimeout(tales.offer); document.querySelector('.tale:not(.visit)')?.remove(); if (!s) return;
   const e = document.createElement('div'); e.className = 'tale'; e.setAttribute('role', 'region'); e.setAttribute('aria-label', 'Story');
   e.innerHTML = `<div><small>🎧 ${esc(s.place)}</small><b>${esc(s.title)}</b></div><div class="acts">${ask ? '<button type="button" data-a="play">▶ Play</button>' : ''}${over ? '' : `<button type="button" data-a="skip">${ask ? 'No thanks' : 'Skip'}</button>`}${s.more && !extra && !ask ? '<button type="button" data-a="more">Tell me more</button>' : ''}<button type="button" data-a="quiet">Quiet for 30 min</button></div>`;
   e.onclick = ev => { const a = ev.target.dataset?.a ?? (ask ? 'play' : null); if (!a) return; if (a === 'play') return tellTale(s); if (a === 'more') return tellTale(s, true); if (a === 'quiet') { tales.quiet = now() + 1800; notice('No stories for 30 minutes.'); } tales.last = now(); stopReading(); }; $('top').append(e);
@@ -2351,6 +2353,59 @@ function stoodStill(at, sec) {
   if (did.length) ask(`Counted that stop as ${did.join(' and ')}.`, acts);
   saveUsed(); compute();
 }
+// ---- at a place: one card that stays while you do ----
+let visit = null, leaving = null, stood = null, almost = null, visitSmall = false; // leaving: just told us, still in the lot
+try { visit = JSON.parse(localStorage.getItem('visit')); } catch {}
+const setVisit = v => { visit = v; almost = null; localStorage.setItem('visit', JSON.stringify(v)); hereCard(); };
+const whereabouts = () => ({ stops: active(), known: [...pumps(), ...places], end: S.nav ? S.trip.to : null });
+function hereFix(g, prev) {
+  stood = H.dwell(stood, g, prev);
+  if (visit) return H.gone(visit, g) ? leave(false) : hereCard();
+  if (leaving && P.haversine([leaving.lon, leaving.lat], [g.lon, g.lat]) > 500) leaving = null;
+  if (!route() || S.trip.paused || S.editDay || leaving) { almost = null; return hereCard(); }
+  const w = whereabouts(), x = H.placeAt(g, w); if (H.parked(stood, x, g.t)) return arrive(x);
+  almost = H.nearly(g, w, g.speed ?? 0, stood, g.t); hereCard();
+}
+/** You're here, whether you said so or the car stopped. x: {p, stop, end} */
+function arrive(x) {
+  const g = S.gps ?? x.p, p = x.p, t = stood?.t ?? now(); if (x.stop && !x.stop.at) { x.stop.at = t; saveTrip(); }
+  const name = p.name ?? (townAt(S.d) ? `Stop near ${townAt(S.d).split(',')[0]}` : 'This stop'), town = p.town ?? (onRoute ? townAt(S.d) : '') ?? '';
+  visitSmall = false; setVisit({ t, lon: g.lon, lat: g.lat, name, town, place: { id: p.src ?? p.id ?? null, osms: p.osms ?? [], kind: p.kind ?? 'place', major: !!p.major, name, town, lon: p.lon ?? g.lon, lat: p.lat ?? g.lat } });
+  if (x.end) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); endNav(); } else { hush(); renderBanner(); }
+}
+/** The drive that comes after this place, if the trip has one. */
+function nextLeg() {
+  const v = S.days, c = v?.days[v.cur]; if (S.nav || !c) return null;
+  if (c.state !== 'done' && c.id === S.trip.day) return { ...c, n: v.cur + 1, ready: true };
+  const d = v.days[v.cur + 1]; return d ? { ...d, n: v.cur + 2 } : null;
+}
+async function driveNext() { const n = nextLeg(); if (!n) return; if (!n.ready) await startDay(n.id, `Day ${n.n}`); if (S.trip.day === n.id) startNav(); }
+/** Off again. Told: start directions now. Noticed: pick them back up, or offer the next day. */
+function leave(told) {
+  const v = visit, n = nextLeg(); setVisit(null);
+  if (S.nav) {
+    if (told && S.gps) { leaving = { lon: S.gps.lon, lat: S.gps.lat }; for (const s of active()) if (s.at) s.done = true; }
+    saveTrip(); said.clear(); match(true); if (offCount) { onRoute = false; if (!told) { lastReroute = 0; reroute(); } } compute(); renderBanner(); renderNear();
+  } else if (told) { if (n) driveNext(); } else if (n) ask(`Leaving ${v.name}. Start day ${n.n} to ${n.to}?`, [['Start', driveNext], ['Not yet', () => {}]], 900);
+}
+function hereCard() {
+  const old = document.querySelector('.visit'), n = visit && nextLeg(), gas = visit && S.fuel?.list.concat(fuelQ).some(e => !e.auto && e.t > visit.t - 300), f = visit && L.favOf(places, visit.place), b = (a, l, on) => `<button type="button" data-v="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}>${l}</button>`;
+  const html = visit ? `<div data-v="fold"><b>📍 ${esc(visit.name)}</b><small>Here ${span(Math.max(60, now() - visit.t))}${f && useText(f) ? ` · ${esc(useText(f))}` : ''}</small></div>`
+      + `<div class="acts">${visitSmall ? '' : b('fuel', gas ? '⛽ Logged ✓' : '⛽ Log fuel') + b('like', '👍', f?.like === 1) + b('avoid', '👎', f?.like === -1) + b('note', '✏️ Notes')}${S.nav || n ? b('go', n ? `Start day ${n.n}` : 'Leaving now') : b('close', 'Close')}</div>`
+    : almost ? `<div class="acts">${b('here', `📍 ${almost.name ? `I'm at ${esc(almost.name)}` : 'I\'m stopping here'}`)}</div>` : '';
+  if (hereCard.was === html && (!html || old)) return; hereCard.was = html; if (!html) return old?.remove();
+  const e = old ?? document.createElement('div'); e.className = 'tale visit'; e.setAttribute('role', 'region'); e.setAttribute('aria-label', 'This place'); e.innerHTML = html; if (!old) $('top').append(e);
+  e.onclick = ev => {
+    const a = ev.target.closest('[data-v]')?.dataset.v; if (!a) return;
+    if (a === 'here') return arrive(H.placeAt(S.gps, whereabouts()) ?? { p: almost, stop: active().includes(almost) ? almost : null, end: almost === S.trip.to });
+    if (a === 'fold') { visitSmall = !visitSmall; return hereCard(); } if (a === 'go') return leave(true); if (a === 'close') { leaving = { lon: visit.lon, lat: visit.lat }; return setVisit(null); }
+    if (a === 'fuel') { if (S.tab !== 'fuel') openTab('fuel'); return; }
+    const have = L.favOf(places, visit.place), fav = have ?? newPlace(visit.place);
+    if (a === 'note') { S.open = { fav, isNew: !have }; S.tab = 'stops'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; return renderButtons(); }
+    const like = a === 'like' ? 1 : -1; if (!keepPlace({ ...fav, like: have?.like === like ? 0 : like })) notice('That place couldn\'t be saved.'); hereCard();
+  };
+}
+setInterval(() => { if (!document.hidden) hereCard(); }, 10e3); setTimeout(hereCard, 1500);
 let halt = null;
 function trackHalt(g, prev) {
   const here = [g.lon, g.lat];
@@ -2365,7 +2420,7 @@ function trackStops(g) {
   for (const s of active()) {
     const far = P.haversine([s.lon, s.lat], [g.lon, g.lat]), left = s.d - S.d; s.min = Math.min(s.min ?? Infinity, far);
     if (onRoute && !S.trip.paused && s.kind && !s.said && left < 2.2 * MI && left > 0.3 * MI) { s.said = true; say(`${s.name} in ${spokenMiles(left)}. You planned to stop for ${spokenSpan(s.sec)}.`); }
-    if (!s.at && g.speed < 3 && far < (s.kind ? 600 : 300)) { s.at = now(); if (['truck', 'gas'].includes(s.kind)) ask(`You're at ${s.name}. Filling up?`, [['Log it', () => { if (S.tab !== 'fuel') openTab('fuel'); }]], 120); else notice(`You're at ${s.name}. The plan updates when you leave.`); saveTrip(); }
+    if (!s.at && g.speed < 3 && far < (s.kind ? 600 : 300)) { s.at = now(); saveTrip(); }
     else if (s.at && far > 900) { s.done = true; saveTrip(); }
     else if (!s.at && ((onRoute && left < -800) || (s.kind && s.kind !== 'sight' && s.min < 2500 && far > s.min + 1600 && g.speed > 18))) { s.done = true; missed = true; notice(`Passed ${s.name}. It's out of the plan.`, 8); }
   }
@@ -2392,6 +2447,7 @@ function onFix(g) {
   if (prev && g.heading == null) { const m = P.haversine([prev.lon, prev.lat], [g.lon, g.lat]); g.heading = m > 8 ? P.bearing([prev.lon, prev.lat], [g.lon, g.lat]) : prev.heading; if (g.speed == null) g.speed = m / Math.max(0.5, g.t - prev.t); }
   if (S.editDay && g.speed > 7) return void backToToday(); // driving again: today's directions matter more
   S.gps = g; S.gpsAt = performance.now(); if (!prev) loadWind();
+  hereFix(g, prev);
   if (!S.nav || !route()) me.setLngLat([g.lon, g.lat]).setRotation(g.heading ?? 0); me.addTo(map);
   if (!prev) { if (!route()) camera(); if (S.tab === 'plan' && !$('q')) renderTab(); }
   if (!S.nav || !route()) return;
@@ -2401,6 +2457,7 @@ function onFix(g) {
   else if (prev && onRoute && S.d > before && S.d - before < 45 * dt) { used.fuel += S.d - before; used.odoM += S.d - before; const h = Math.min(dt, (P.modelTime(route(), S.d) - P.modelTime(route(), before)) * S.set.pace); used.sleep += h; used.odoS += h; used.meal += h; }
   if (now() - (onFix.saved ?? 0) > 30) { onFix.saved = now(); if (!qs.has('sim')) saveUsed(); }
   if (!qs.has('sim')) dropCrumb(g); trackHalt(g, prev); trackStops(g);
+  if (visit) { renderGauge(); renderBanner(); renderNear(); return; } // parked: no turns, no rerouting
   const p = S.trip.paused;
   if (p) {
     // Back on the route and rolling for 20 seconds after a detour: pick up again.
@@ -2411,14 +2468,14 @@ function onFix(g) {
     // Learn how your pace compares with the router's estimate while on the move.
     if (g.speed > 11 && dt > 0 && dt < 20 && S.d > before && S.d - before < 60 * dt) { paceAcc.real += dt; paceAcc.model += P.modelTime(route(), S.d) - P.modelTime(route(), before); }
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
-    if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
+    if (route().dist - S.d < 60) { return arrive(H.placeAt(g, whereabouts()) ?? { p: { ...S.trip.to }, end: true }); }
     speakGuidance(); watchBorders(); watchLands(); watchTales(); rollGoodies(S.d); watchViews(); watchLimits(); watchWild(); watchPictures();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase().replace(/ *\/ */g, ' or ')}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     if (g.speed > 13) for (const w of S.work) {
       if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;
       const line = P.workCall(w, S.d, workSaid, { turnBefore: route().steps.some(s => s.d > S.d && s.d < w.d + MI) }); if (line) { if (!w.closed && !['crash', 'incident'].includes(w.kind)) worksite = { d: w.d, kind: 'work' }; say(line); break; }
     }
-  } else if (g.speed > 4 && !active().some(s => s.at)) reroute(); // creeping around a parking lot isn't a new route
+  } else if (g.speed > 4 && !active().some(s => s.at) && !(leaving && g.speed < 9 && P.haversine([leaving.lon, leaving.lat], [g.lon, g.lat]) < 300)) reroute(); // creeping around a parking lot isn't a new route
   if (P.speedAlert(speeding, { mph: g.speed == null ? null : g.speed * 2.23694, limit: limitHere(), t: g.t, margin: S.set.chime })) chime();
   loadLimits(); renderGauge(); renderBanner(); renderNear();
   if (S.scrub === null && S.view === 'overview' && now() - fitAt > 10) camera();
@@ -2426,9 +2483,10 @@ function onFix(g) {
 }
 let lock = null;
 async function lockScreen() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
-function startNav(quietly = false) {
+function startNav(quietly = false, resumed = false) {
   if (!S.trip.kept && !qs.has('sim')) { S.trip.kept = true; keepRecent(); }
   if (!quietly && S.trip.day && !qs.has('sim')) api('/api/days', { do: 'left', id: S.trip.day }, 15e3).catch(() => {});
+  if (!resumed) { if (visit || S.gps) leaving = { lon: (S.gps ?? visit).lon, lat: (S.gps ?? visit).lat }; setVisit(null); } // a reload while parked is still parked
   stayed(); S.nav = true; S.trip.nav = true; S.trip.departAt = null; S.view = 'drive'; if (S.range === Infinity) S.range = 12; S.tab = null; $('sheet').hidden = true; said.clear(); halt = null; paceAcc = { model: 0, real: 0 };
   lockScreen(); saveTrip(); if (!quietly) say('Starting.');
   if (S.gps) { match(true); if (offCount) { onRoute = false; reroute(); } }
@@ -2521,7 +2579,7 @@ if (route()) {
   if (!route().v) { const r = route(); r.cumT = r.cumT.map(t => t * 0.87); r.dur *= 0.87; r.v = 2; }
   const wx = await store.get('wx'); if (wx?.id === route().id) { S.samples = wx.samples; S.alerts = wx.alerts; }
   S.range = Infinity;
-  if (carry ? carry.nav : S.trip.nav && !qs.has('sim')) startNav(!!carry); else compute(); if (carry) { putBack(carry); compute(); }
+  if (carry ? carry.nav : S.trip.nav && !qs.has('sim')) startNav(!!carry, true); else compute(); if (carry) { putBack(carry); compute(); }
   camera(true); refresh(); loadStops(); placeSights(); setTimeout(loadSights, 3000); loadWork(); loadReport();
 } else { S.trip = null; openTab('plan'); }
 if (now() - +localStorage.getItem('fuelBack') < 1800) { localStorage.removeItem('fuelBack'); S.fill = savedFill() ?? newFill(); openTab('fuel'); takeShots(); }
