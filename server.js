@@ -18,7 +18,7 @@ import { bearing, haversine, pointAt, project, samplePoints, schedule } from './
 import { sameDay, timeline } from './lib/days.js';
 import { parseReport } from './lib/wydot.js';
 import { MODELS, VARS, joinLegs, offAt, outlook, tidyRecent, outlookPoints, splitModels, template } from './lib/outlook.js';
-import { daysOf, retrace, stopsBack } from './lib/past.js';
+import { cut, daysOf, retrace, stopsBack, stopsMade } from './lib/past.js';
 import { cleanFill, cleanPoint, parseOdo, parsePump } from './lib/fuel.js';
 import { shares, shareServer } from './lib/share.js';
 import { FEEDS, parse511 } from './lib/roads511.js';
@@ -796,13 +796,20 @@ async function dayPlan() {
   const out = { name: days.name, cur: days.cur, days: days.list.map((d, i) => { const { a, b } = { a: d.trip.route.coords[0], b: d.trip.route.coords.at(-1) }; return { ...times[i], loaded: i === days.cur && !!today, name: d.name, from: townNear(...a) ?? d.trip.from?.name ?? '', to: townNear(...b) ?? d.trip.to.name, fromName: d.trip.from?.name ?? '', toName: d.trip.to.name, dur: d.trip.route.dur, stops: (i === days.cur && today ? today : d.trip).stops.filter(s => s.on !== false).length }; }) };
   plotted = { rev, at: now(), keep: pending ? 20 : 300, out }; return out;
 }
-const dayView = async () => { const p = await dayPlan(); return { ...p, days: p.days.map(({ ahead, ...d }) => d) }; };
+const dayView = async () => { const p = await dayPlan(); return { ...p, open: !!days.open, days: p.days.map(({ ahead, ...d }) => d) }; };
 async function apiDays(b) {
   const id = () => Math.random().toString(36).slice(2, 10), i = days.list.findIndex(d => d.id === b.id), day = days.list[i], made = trip => ({ id: id(), at: now(), wake: 7, trip }), label = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const need = () => { if (!day) throw new HttpError(404, 'That day is gone'); };
   if (b.do === 'load') { need(); return { id: day.id, trip: day.trip, wake: day.wake, start: (await dayPlan()).days[i]?.start ?? null }; }
   // A drive with no plan of days becomes a trip of one, so it ends with a card and is kept.
-  if (b.do === 'solo') { const trip = template(b.trip); if (days.list.length || !trip) throw new HttpError(409, 'There\'s a trip already'); days.list = [{ ...made(trip), left: now() }]; days.cur = 0; days.name = ''; }
+  if (b.do === 'solo') { const trip = template(b.trip); if (days.list.length || !trip) throw new HttpError(409, 'There\'s a trip already'); days.list = [{ ...made(trip), left: b.left ? num(b.left, 1e9, now() + 60, 'time') : now() }]; days.cur = 0; days.name = ''; days.open = true; }
+  // Stopping short: what was driven ends here, and the rest becomes the next leg.
+  else if (b.do === 'split') {
+    need(); if (i !== days.cur) throw new HttpError(409, 'That isn\'t the leg you\'re driving'); const at = place(b.at), here = { name: label(b.at.name) || townNear(at.lon, at.lat) || 'Here', lon: at.lon, lat: at.lat }, t = template(day.trip), live = await liveTrip(), d = project(t.route, [at.lon, at.lat]).d;
+    if (d < 1000 || d > t.route.dist - 1000) throw new HttpError(409, 'You\'re too close to the start or end of this leg to split it');
+    const more = (live?.day === day.id ? template(live)?.stops ?? [] : []).filter(s => !t.stops.some(x => x.id === s.id)).map(s => ({ ...s, d: project(t.route, [s.lon, s.lat]).d })), stops = [...t.stops, ...more].sort((x, y) => x.d - y.d), [r1, r2] = cut(t.route, d), next = stops.filter(s => s.d > d + 500).map(s => ({ ...s, d: s.d - d })); r2.legEnds = [...next.map(s => s.d), r2.dist];
+    day.trip = { ...t, to: here, stops: stops.filter(s => s.d <= d + 500), route: r1 }; day.at = now(); day.done = { start: day.left ?? now(), end: now() }; days.list.splice(i + 1, 0, made({ ...t, from: here, stops: next, route: r2 }));
+  }
   else if (b.do === 'add') {
     const trip = template(b.saved ? findSaved(b.saved)?.trip : b.trip); if (!trip) throw new HttpError(400, 'That route can\'t be added');
     // Adding to a plain route turns it into day 1.
@@ -814,7 +821,7 @@ async function apiDays(b) {
   else if (b.do === 'start') { need(); if (i < days.cur) throw new HttpError(409, 'That day is behind you'); const was = days.list[days.cur]; if (i > days.cur) { was.done ??= { start: was.left ?? now(), end: now() }; drive.arrive = null; } days.cur = i; day.done = null; }
   else if (b.do === 'drop') { need(); if (i <= days.cur) throw new HttpError(409, 'Only days ahead can be removed'); days.list.splice(i, 1); }
   else if (b.do === 'name') days.name = label(b.name);
-  else if (b.do === 'clear') { days.list = []; days.cur = 0; days.name = ''; }
+  else if (b.do === 'clear') { days.list = []; days.cur = 0; days.name = ''; days.open = false; }
   await writeAtomic(DAYS, JSON.stringify(days)); plotted = null; return { ...await dayView(), id: days.list.at(-1)?.id };
 }
 // ---- where animals get hit: starts from the copy that ships with the app, then checks the states once a month ----
@@ -852,9 +859,14 @@ async function apiFuel(b) {
 }
 // The drive log, one point a line, so mileage can be laid along the road later. It stays in data/, like the trip.
 // ---- trips that are over, and recording one as it happens ----
-const PAST = path.join(DATA, 'past.json'), past = { list: [], rec: null, gone: [], ...JSON.parse(await readFile(PAST, 'utf8').catch(e => { if (e.code === 'ENOENT') return '{}'; throw e; })) }; let pastTail = Promise.resolve();
+const PAST = path.join(DATA, 'past.json'), past = { list: [], rec: null, gone: [], visits: [], ...JSON.parse(await readFile(PAST, 'utf8').catch(e => { if (e.code === 'ENOENT') return '{}'; throw e; })) }; let pastTail = Promise.resolve();
 const townOf = ([lon, lat]) => townNear(lon, lat), nameAt = p => places.list.find(f => haversine([f.lon, f.lat], [p.lon, p.lat]) < 400)?.name, keepPast = () => writeAtomic(PAST, JSON.stringify(past));
-const pastDay = d => ({ id: d.id, state: 'done', from: townOf(d.trip.route.coords[0]) ?? d.trip.from?.name ?? '', to: townOf(d.trip.route.coords.at(-1)) ?? d.trip.to.name, dist: d.trip.route.dist, start: d.done.start, end: d.done.end, stops: d.trip.stops.filter(s => s.on !== false).map(({ name, town, kind }) => ({ name, town, kind })) });
+const pastDay = d => ({ id: d.id, state: 'done', from: townOf(d.trip.route.coords[0]) ?? d.trip.from?.name ?? '', to: townOf(d.trip.route.coords.at(-1)) ?? d.trip.to.name, dist: d.trip.route.dist, start: d.done.start, end: d.done.end, stops: d.trip.stops.map(({ id, name, town, kind, lon, lat, t, sec, on, maybe, missed, aside }) => ({ id, name, town, kind, lon, lat, t, sec, on: on !== false, maybe, missed, aside })) });
+const drivenLog = async (from, to) => { await trackTail; return (await readFile(TRACK, 'utf8').catch(() => '')).trim().split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(p => p?.t >= from && p.t <= to); };
+function realStops(pts, planned, route, sure) {
+  const [a, b] = [pts[0]?.t ?? 0, pts.at(-1)?.t ?? 0], over = l => l.filter(x => x.t >= a - 900 && x.t <= b + 900);
+  return stopsMade(pts, { planned, route, sure, fills: over(fuel.list.filter(e => !e.auto)), visits: over(past.visits) }).map(s => { const town = s.town || (townOf([s.lon, s.lat]) ?? ''); return { osms: [], ...s, id: s.id ?? Math.random().toString(36).slice(2, 10), town, name: s.name || nameAt(s) || ((town ? `Stop in ${town.split(',')[0]}` : 'Stop')) }; });
+}
 const pastView = () => ({ rec: past.rec, list: past.list.map(x => ({ id: x.id, name: x.name, start: x.start, end: x.end, recorded: !!x.recorded, days: x.days.length, dist: x.days.reduce((a, d) => a + d.trip.route.dist, 0) })) });
 async function fileTrip(list, more) {
   const start = list[0].done.start, end = list.at(-1).done.end, b = await passBook(); Passport.begin(b, list[0].trip.route.coords[0], start, marks); await writeAtomic(PASSPORT, JSON.stringify(b));
@@ -868,35 +880,40 @@ async function changePast(b) {
   if (b.do === 'load') { need(); return { id: x.id, name: x.name, recorded: !!x.recorded, days: x.days.map(pastDay), stamps: x.stamps }; }
   if (b.do === 'finish') {
     const live = await liveTrip(), driven = days.list.slice(0, days.cur + 1).filter(d => d.done || d.left), rest = days.list.filter(d => !driven.includes(d));
-    if (driven.length) id = await fileTrip(driven.map(d => ({ id: d.id, wake: d.wake, trip: template(d.trip), done: d.done?.end ? { start: d.done.start ?? d.left, end: d.done.end } : { start: d.left, end: now() } })), { name: label(b.name) || days.name });
+    if (driven.length) {
+      const out = []; for (const d of driven) { const done = d.done?.end ? { start: d.done.start ?? d.left, end: d.done.end } : { start: d.left, end: now() }, trip = template(d.trip); trip.stops = realStops(await drivenLog(done.start - 300, done.end + 300), trip.stops, trip.route, Infinity); out.push({ id: d.id, wake: d.wake, trip, done }); }
+      id = await fileTrip(out, { name: label(b.name) || days.name });
+    }
     past.gone = [...past.gone, ...days.list.map(d => d.id)].slice(-200); await keepPast();
     // Roads that were planned but not driven stay under Recent.
     for (const t of [...rest.map(d => d.trip), ...(days.list.length ? [] : [live])].map(template).filter(Boolean)) saved.recent = tidyRecent(saved.recent, saved.trips, { id: Math.random().toString(36).slice(2, 10), name: `${t.from?.name ?? 'Start'} to ${t.to.name}`, at: now(), trip: t }, now());
-    await writeAtomic(SAVED, JSON.stringify(saved)); Object.assign(days, { list: [], cur: 0, name: '' }); plotted = null; drive.arrive = null; await writeAtomic(DAYS, JSON.stringify(days)); await writeAtomic(TRIP, 'null'); return { ...pastView(), id };
+    await writeAtomic(SAVED, JSON.stringify(saved)); Object.assign(days, { list: [], cur: 0, name: '', open: false }); plotted = null; drive.arrive = null; await writeAtomic(DAYS, JSON.stringify(days)); await writeAtomic(TRIP, 'null'); return { ...pastView(), id };
   }
   if (b.do === 'copy') {
     need(); if (days.list.length || (await liveTrip())?.route) throw new HttpError(409, 'Put away the trip you have now first');
-    const made = (trip, wake) => ({ id: Math.random().toString(36).slice(2, 10), at: now(), wake, trip }), list = [];
-    if (!b.reverse) for (const d of x.days) list.push(made(template(d.trip), d.wake ?? 7));
+    const made = (trip, wake) => ({ id: Math.random().toString(36).slice(2, 10), at: now(), wake, trip }), list = [], kept = t => { const c = template(t); c.stops = c.stops.filter(s => s.on !== false); return c; };
+    if (!b.reverse) for (const d of x.days) list.push(made(kept(d.trip), d.wake ?? 7));
     else for (const d of [...x.days].reverse()) {
-      const t = d.trip, line = [...t.route.coords].reverse(), { route } = await retrace(line, ask), from = t.to, to = t.from ?? { name: townOf(line.at(-1)) ?? 'Start', lon: line.at(-1)[0], lat: line.at(-1)[1] };
+      const t = kept(d.trip), line = [...t.route.coords].reverse(), { route } = await retrace(line, ask), from = t.to, to = t.from ?? { name: townOf(line.at(-1)) ?? 'Start', lon: line.at(-1)[0], lat: line.at(-1)[1] };
       list.push(made({ from, to, stops: stopsBack(t.stops, route), avoid: [], route }, 7));
     }
-    const ends = pastDay(x.days[0]), last = pastDay(x.days.at(-1)); Object.assign(days, { list, cur: 0, name: label(b.name) || (b.reverse ? (ends.from === last.to ? `${x.name}, backwards`.slice(0, 60) : `${last.to.split(',')[0]} to ${ends.from.split(',')[0]}`) : x.name) }); plotted = null; await writeAtomic(DAYS, JSON.stringify(days)); return { ...await dayView(), id: list[0].id };
+    const ends = pastDay(x.days[0]), last = pastDay(x.days.at(-1)); Object.assign(days, { list, cur: 0, open: false, name: label(b.name) || (b.reverse ? (ends.from === last.to ? `${x.name}, backwards`.slice(0, 60) : `${last.to.split(',')[0]} to ${ends.from.split(',')[0]}`) : x.name) }); plotted = null; await writeAtomic(DAYS, JSON.stringify(days)); return { ...await dayView(), id: list[0].id };
   }
   if (b.do === 'record') past.rec ??= { start: num(b.at ?? now(), now() - 3600, now() + 60, 'time') };
   else if (b.do === 'discard') past.rec = null;
   else if (b.do === 'stop') {
-    if (!past.rec) throw new HttpError(409, 'Nothing is being recorded'); await trackTail;
-    const all = (await readFile(TRACK, 'utf8').catch(() => '')).trim().split('\n').map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(p => p?.t >= past.rec.start - 30), cut = daysOf(all); if (!cut.length) throw new HttpError(400, 'That\'s too short to keep as a trip');
+    if (!past.rec) throw new HttpError(409, 'Nothing is being recorded'); 
+    const legs = daysOf(await drivenLog(past.rec.start - 30, 4e9)); if (!legs.length) throw new HttpError(400, 'That\'s too short to keep as a trip');
     const spot = (p, t) => ({ name: nameAt(p) ?? townOf([p.lon, p.lat]) ?? 'Start', lon: p.lon, lat: p.lat }), list = [];
-    for (const d of cut) {
+    for (const d of legs) {
       const line = d.pts.map(p => [p.lon, p.lat]), { route } = await retrace(line, ask, { tries: 8 }), ends = [spot(d.pts[0]), spot(d.pts.at(-1))];
-      const stops = d.stops.map(s => { const f = fuel.list.find(e => e.name && e.t > s.t - 600 && e.t < s.t + s.sec + 600), town = townOf([s.lon, s.lat]) ?? ''; return { id: Math.random().toString(36).slice(2, 10), osms: [], kind: f ? 'gas' : 'place', name: nameAt(s) ?? f?.name ?? (town ? `Stop in ${town.split(',')[0]}` : 'Stop'), town, lon: s.lon, lat: s.lat, d: project(route, [s.lon, s.lat]).d, sec: Math.round(s.sec), on: true }; }).sort((p, q) => p.d - q.d);
+      const stops = realStops(d.pts, [], route);
       list.push({ id: Math.random().toString(36).slice(2, 10), wake: 7, trip: { from: ends[0], to: ends[1], stops, avoid: [], route }, done: { start: d.start, end: d.end } });
     }
     id = await fileTrip(list, { name: label(b.name), recorded: true }); past.rec = null;
-  } else if (b.do === 'rename') { need(); x.name = label(b.name) || x.name; }
+  } else if (b.do === 'here') { for (const v of (b.list ?? []).slice(0, 50)) { const p = place(v), t = num(v.t, 1e9, now() + 60, 'time'); if (!past.visits.some(o => Math.abs(o.t - t) < 5)) past.visits.push({ lon: p.lon, lat: p.lat, t, name: label(v.name), town: label(v.town), kind: ['truck', 'rest', 'gas', 'food', 'sight'].includes(v.kind) ? v.kind : 'place' }); } past.visits = past.visits.slice(-400); }
+  else if (b.do === 'mark') { need(); const s = x.days.find(d => d.id === b.day)?.trip.stops.find(q => q.id === b.stop); if (!s) throw new HttpError(404, 'That stop is gone'); if (typeof b.on === 'boolean') { s.on = b.on; delete s.maybe; } if (label(b.name)) s.name = label(b.name); }
+  else if (b.do === 'rename') { need(); x.name = label(b.name) || x.name; }
   else if (b.do === 'drop') { need(); past.list = past.list.filter(p => p !== x); }
   else throw new HttpError(400, 'Unknown request');
   await keepPast(); return { ...pastView(), id };

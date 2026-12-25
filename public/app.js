@@ -744,7 +744,7 @@ function render() {
   const r = route(), w = $('where');
   w.hidden = S.nav;
   const dn = S.days?.days.findIndex(d => d.id === S.trip?.day) ?? -1;
-  w.innerHTML = r ? `${esc(S.trip.to.name)}<small>${dn >= 0 && S.days.days.length > 1 ? `${S.editDay ? 'Planning day' : 'Day'} ${dn + 1} of ${S.days.days.length} · ` : ''}${esc(r.label)} · ${miles(r.dist)} · tap to change</small>` : skyHtml();
+  w.innerHTML = r ? `${esc(S.trip.to.name)}<small>${dn >= 0 && S.days.days.length > 1 ? `${S.editDay ? 'Planning day' : S.days.open ? 'Leg' : 'Day'} ${dn + 1} of ${S.days.days.length} · ` : ''}${esc(r.label)} · ${miles(r.dist)} · tap to change</small>` : skyHtml();
   if (S.plan) {
     const s = S.plan.sched, left = r.dist - s.d0;
     $('eta').innerHTML = `<b>Arrive ${clock(s.arrive, r.dist)}</b><span>${!S.nav && S.trip.departAt > now() ? `Leave ${clock(S.trip.departAt, 0)} · ` : ''}${miles(left)}${s.rests.length && !S.nav ? ` · ${s.rests.length} stop${s.rests.length > 1 ? 's' : ''}` : ''}${P.longestDrive(s) > 10.6 * 3600 ? ` · <em>${Math.round(P.longestDrive(s) / 3600)} h no sleep</em>` : ''}${S.wxAt && now() - S.wxAt > 3 * 3600 + 900 ? ` · forecast ${span(now() - S.wxAt)} old` : ''}</span>`;
@@ -758,7 +758,7 @@ function putAway() {
   const b = document.createElement('button'), driven = S.days?.days.some(d => d.state === 'done' || d.start && d.start < now() - 60 && d.state === 'now' && S.trip?.kept); b.className = 'wide'; b.textContent = 'Put this trip away';
   b.onclick = () => { if (b.dataset.sure) { b.disabled = true; return fileTrip(); } b.dataset.sure = 1; b.textContent = driven ? 'Move it to Past trips?' : 'Clear it? The route stays under Saved trips, Recent.'; }; return b;
 }
-const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', passport: 'Passport', stories: 'Stories', fuel: 'Fuel log', days: 'Days', home: 'New trip', find: 'Stop somewhere', past: 'Past trips', record: 'Recording' };
+const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', passport: 'Passport', stories: 'Stories', fuel: 'Fuel log', days: 'Days', home: 'New trip', review: 'Stops you made', find: 'Stop somewhere', past: 'Past trips', record: 'Recording' };
 function openTab(t) { if (S.tab !== t) { showMenu(false); S.shareView = 'chat'; } S.open = null; S.tab = S.tab === t ? null : t; $('sheet').hidden = !S.tab; if (S.tab) { document.activeElement?.blur(); renderTab(); $('sheet').scrollTop = 0; } renderButtons(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || ['settings', 'past'].includes(b.dataset.tab) ? b.dataset.tab : 'home'));
 $('sheetClose').onclick = () => openTab(S.tab);
@@ -786,7 +786,7 @@ const TABS = {
     const here = box.querySelector('#here'); if (here) here.onclick = () => { draft.from = null; gpsProblem = ''; renderTab(); locate(); };
     const go = box.querySelector('#go');
     go.disabled = !draft.to || !(draft.from || S.gps);
-    go.onclick = () => compare(draft.from ?? hereOr(null), draft.to, draft.stops);
+    go.onclick = () => compare(draft.from ?? hereOr(null), draft.to, draft.stops, draft.leg);
   },
   ahead(box) {
     if (!S.plan) return void (box.innerHTML = '<p>Plan a trip first.</p>');
@@ -896,7 +896,7 @@ const TABS = {
     const fast = Math.min(...S.routes.list.map(x => x.route.dur)), safe = S.routes.list.filter(x => x.risk).reduce((a, b) => !a || b.risk.sum < a.risk.sum ? b : a, null);
     box.innerHTML = S.routes.list.map((x, i) => `<button class="row s${x.risk?.peak ?? 0}" data-i="${i}"><span class="bar"></span><span class="grow"><b>${esc(x.route.label)}</b><small>${[x.route.dur === fast && 'Fastest', x === safe && S.routes.list.length > 1 && 'Best weather', !x.risk ? 'Weather unavailable' : x.risk.peak < 2 ? 'Nothing hazardous' : `${esc(x.worst)}, about ${span(x.risk.bad * 3600)} slow or hazardous`].filter(Boolean).join(' · ')}</small></span><span class="t">${clock(x.sched.arrive, x.route.dist)}<small>${miles(x.route.dist)}</small><small>${x.route.dur - fast < 60 ? span(x.route.dur * S.set.pace) : `+${span((x.route.dur - fast) * S.set.pace)}`}</small></span></button>`).join('') + '<button class="wide" id="again">Check again</button>';
     box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => choose(S.routes.list[+b.dataset.i].route));
-    box.querySelector('#again').onclick = () => compare(hereOr(S.trip?.from ?? S.routes.from), S.routes.to, S.routes.stops);
+    box.querySelector('#again').onclick = () => compare(hereOr(S.trip?.from ?? S.routes.from), S.routes.to, S.routes.stops, S.routes.leg);
   },
   find(box) {
     const x = S.find ??= { q: '', hits: null }, p = x.pick, from = S.gps ?? S.trip.from, away = q => P.haversine([from.lon, from.lat], [q.lon, q.lat]), T = (t, d) => clock(t, d);
@@ -927,6 +927,16 @@ const TABS = {
     const go = { days: () => openTab('days'), to: () => { draft = { from: null, to: null, stops: [] }; openTab('plan'); search($('sheetBody'), 'to'); }, rec: () => record(!S.rec), back: () => { openTab('home'); copyTrip(last, true); }, past: () => openTab('past'), saved: () => { S.look = null; openTab('saved'); } };
     box.querySelectorAll('[data-h]').forEach(b => b.onclick = () => go[b.dataset.h]()); if (!v) loadPast();
     box.querySelectorAll('[data-spot]').forEach(b => b.onclick = () => { const { name, lon, lat } = spots[+b.dataset.spot]; draft = { from: null, to: { name, lon, lat }, stops: [] }; if (S.gps) compare(hereOr(null), draft.to, []); else openTab('plan'); });
+  },
+  review(box) {
+    const x = S.review; if (!x) return; const when = t => new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }), all = x.days.flatMap(d => d.stops.map(s => ({ d, s }))), maybe = all.filter(a => a.s.maybe).length;
+    const row = ({ d, s }, i) => `<div class="row"><input type="checkbox" data-keep="${i}" ${s.on ? 'checked' : ''} aria-label="Keep ${esc(s.name)}"><button class="bare grow" data-stop="${i}" aria-expanded="${x.open === s.id}"><b>${esc(s.name)}</b><small>${[s.missed ? 'Planned, but you drove past' : s.maybe && (s.sec >= 480 ? 'Wasn\'t in your plan' : s.aside ? 'Pulled off briefly' : 'Short, maybe traffic'), s.town && !s.name.includes(s.town.split(',')[0]) && esc(s.town), s.t && when(s.t), s.t && span(Math.max(60, s.sec))].filter(Boolean).join(' · ')}</small></button></div>${x.open === s.id ? `<div class="edit"><input id="rvName" maxlength="60" aria-label="Name" value="${esc(s.name)}"><div class="chips"><button id="rvSave">Save name</button><button id="rvNear">${x.near ? 'Nearby:' : 'What\'s here?'}</button>${(x.near ?? []).map((n, k) => `<button data-near="${k}">${esc(n.name)}</button>`).join('')}</div></div>` : ''}`;
+    let i = 0; box.innerHTML = `<p>${maybe ? `Checked ones are kept. ${maybe} ${maybe === 1 ? 'is a maybe' : 'are maybes'}: check any that were real stops.` : 'Checked ones are kept. Tap a name to change it.'}</p>` + x.days.map(d => `<h3>${esc(d.from)} → ${esc(d.to)}</h3>${d.stops.map(s => row({ d, s }, i++)).join('') || '<p class="dim">No stops found.</p>'}`).join('') + '<button class="primary" id="rvDone">Done</button>';
+    const send = (a, b) => api('/api/past', { do: 'mark', id: x.id, day: a.d.id, stop: a.s.id, ...b }, 12e3).then(() => { Object.assign(a.s, b); if ('on' in b) delete a.s.maybe; renderTab(); }, e => { notice(`That didn't save: ${e.message}`); renderTab(); });
+    box.querySelectorAll('[data-keep]').forEach(c => c.onchange = () => { c.blur(); send(all[+c.dataset.keep], { on: c.checked }); }); box.querySelectorAll('[data-stop]').forEach(b => b.onclick = () => { const s = all[+b.dataset.stop].s; x.open = x.open === s.id ? null : s.id; x.near = null; renderTab(); });
+    box.querySelector('#rvDone').onclick = () => openTab('review'); const cur = all.find(a => a.s.id === x.open), q = box.querySelector('#rvName'); if (!cur || !q) return; const name = n => { if (!n.trim()) return; document.activeElement?.blur(); x.open = null; send(cur, { name: n.trim(), on: true }); };
+    box.querySelector('#rvSave').onclick = () => name(q.value); box.querySelectorAll('[data-near]').forEach(b => b.onclick = () => name(x.near[+b.dataset.near].name));
+    box.querySelector('#rvNear').onclick = async e => { e.target.textContent = 'Looking…'; try { x.near = (await api('/api/around', { lon: cur.s.lon, lat: cur.s.lat }, 12e3)).results; if (!x.near.length) notice('Nothing named within a few hundred yards.'); } catch { notice('Can\'t look that up right now.'); } if (S.tab === 'review') renderTab(); };
   },
   past(box) {
     const v = S.past; if (!v) { box.innerHTML = '<p>Loading…</p>'; loadPast(); return; }
@@ -1290,7 +1300,10 @@ function dropCrumb(g, sure = false) {
   crumbs.push({ t: Math.round(g.t), lon: g.lon, lat: g.lat, odoM: used.odoM, mps: g.speed, ele: elevation(g.lon, g.lat), brg: g.heading, temp: w?.temp, wind: x?.wind, gust: x?.gust, dir: x?.dir, seen: !!seen });
   crumbs = crumbs.slice(-4000); try { localStorage.setItem('crumbs', JSON.stringify(crumbs)); } catch {}
 }
+let seenQ = JSON.parse(localStorage.getItem('seenQ') ?? '[]');
+const keepSeen = v => { seenQ.push(v); localStorage.setItem('seenQ', JSON.stringify(seenQ.slice(-200))); };
 async function sendCrumbs(must = false) {
+  if (seenQ.length) try { const n = seenQ.length; await api('/api/past', { do: 'here', list: seenQ.slice(0, 50) }, 12e3); seenQ = seenQ.slice(Math.min(n, 50)); localStorage.setItem('seenQ', JSON.stringify(seenQ)); } catch (e) { if (must) throw e; }
   if (!crumbs.length) return; const sent = crumbs.slice(), end = sent.at(-1);
   try { const got = await api('/api/track', { points: sent }, 12e3); if (got.stamps?.length) { newStamps.push(...got.stamps); S.pass = null; } crumbs = crumbs.slice(crumbs.indexOf(end) + 1); localStorage.setItem('crumbs', JSON.stringify(crumbs)); } catch (e) { if (must) throw e; }
 }
@@ -1463,7 +1476,7 @@ async function startDay(id, label) {
 /** Arrived: close the day and mark it. The last one gets the finish line. */
 function dayDone() {
   const v = S.days, i = v?.days.findIndex(d => d.id === S.trip.day) ?? -1, sim = qs.has('sim'); if (i < 0) { afterTalk(() => { flourish(true); splash('🏁', S.rec ? 'Still recording' : 'You made it', S.trip.to.name, ''); }); if (!sim && !S.days?.days.length) clearAfter(S.trip); return; }
-  const mark = () => { const d = S.days.days[i], n = S.days.days[i + 1]; if (!n) return finishLine(true); if (d) afterTalk(() => { flourish(true); splash('🏁', `Day ${i + 1} done`, miles(d.dist), `Next: ${n.to}`); say(`That's day ${i + 1} done, ${Math.round(d.dist / MI)} miles.`); }); };
+  const mark = () => { const d = S.days.days[i], n = S.days.days[i + 1]; if (!n && S.days.open) return afterTalk(() => { flourish(true); splash('🏁', S.days.days.length > 1 ? `Leg ${i + 1} done` : 'You made it', miles(d.dist), S.trip.to.name); }); if (!n) return finishLine(true); if (d) afterTalk(() => { flourish(true); splash('🏁', `${S.days.open ? 'Leg' : 'Day'} ${i + 1} done`, miles(d.dist), `Next: ${n.to}`); say(`That's ${legWord()} ${i + 1} done, ${Math.round(d.dist / MI)} miles.`); }); };
   if (sim) return; api('/api/days', { do: 'done', id: S.trip.day }, 12e3).then(j => { S.days = j; render(); }, () => { const d = S.days?.days[i]; if (d) Object.assign(d, { state: 'done', end: now() }); }).then(mark);
 }
 /** Once the voice is finished, or after 20 seconds. */
@@ -1483,9 +1496,9 @@ async function finishLine(arrived = false, old = null) {
   const e = el('finish', `<div class="fin" role="dialog" aria-modal="true" aria-label="Trip finished"><i aria-hidden="true">🏁</i><h2>${!old || old.fresh ? 'You made it!' : new Date(v.days[0].start * 1000).toLocaleDateString([], { month: 'long', year: 'numeric' })}</h2><p>${esc(r.name)}</p><div class="big"><b>${num(r.miles)}</b> miles</div>
     <div class="nums">${tile(r.days, r.days === 1 ? 'day' : 'days')}${tile(r.road && `${r.road} h`, 'on the road, stops included')}${tile(r.longest && num(r.longest), 'miles in the longest leg')}${tile(r.mpg && r.mpg.toFixed(1), 'miles per gallon')}${tile(r.spent && `${r.about ? '≈ ' : ''}$${Math.round(r.spent)}`, 'in gas')}${tile(r.states.length, r.states.length === 1 ? 'state' : 'states')}</div>
     ${r.states.length ? `<div class="sts">${r.states.map((x, i) => `<span style="--i:${i}">${x.icon} ${esc(x.n)}</span>`).join('')}</div>` : ''}${r.legs.length > 1 ? `<ol>${r.legs.map(l => `<li><span>${esc(l.from)} → ${esc(l.to)}</span><b>${num(l.miles)}</b></li>`).join('')}</ol>` : ''}
-    <div class="acts">${old && !old.fresh ? '<button data-f="again">Drive it again</button><button data-f="back">Drive it back</button><button data-f="name">Rename</button><button data-f="drop">Delete</button>' : `<button data-f="play">🔊 Play the finish</button>${old ? '<button data-f="name">Name it</button>' : '<button data-f="passport">🛂 Passport</button>'}`}<button class="primary" data-f="done">${old ? 'Done' : 'Done, keep it in Past trips'}</button></div></div>`);
+    <div class="acts">${old ? `<button class="wide" data-f="stops">📍 Stops (${v.days.reduce((a, d) => a + (d.stops?.filter(s => s.on).length ?? 0), 0)})${v.days.some(d => d.stops?.some(s => s.maybe)) ? ' · some to look over' : ''}</button>` : ''}${old && !old.fresh ? '<button data-f="again">Drive it again</button><button data-f="back">Drive it back</button><button data-f="name">Rename</button><button data-f="drop">Delete</button>' : `${old ? '' : '<button data-f="next">Keep going somewhere</button>'}<button data-f="play">🔊 Play the finish</button>${old ? '<button data-f="name">Name it</button>' : '<button data-f="passport">🛂 Passport</button>'}`}<button class="primary" data-f="done">${old ? 'Done' : 'Done, keep it in Past trips'}</button></div></div>`);
   const party = () => { if (S.set.fun) r.states.forEach((x, i) => setTimeout(() => e.isConnected && floatUp(x.icon), i * 350)); unlockAudio(); const ms = flourish(); setTimeout(() => e.isConnected && say(E.words(r)), ms * 0.75); }, close = () => { e.remove(); removeEventListener('keydown', esq); last?.focus?.(); }, esq = k => { if (k.key === 'Escape') close(); };
-  e.onclick = ev => { const f = ev.target.dataset?.f; if (f === 'play') party(); else if (f === 'done') { close(); if (!old) fileTrip(); } else if (ev.target === e) close(); else if (f === 'again' || f === 'back') { close(); S.tab = null; $('sheet').hidden = true; copyTrip(old, f === 'back'); }
+  e.onclick = ev => { const f = ev.target.dataset?.f; if (f === 'play') party(); else if (f === 'next') { close(); whereNext(); } else if (f === 'stops') { close(); S.review = old; S.tab = null; openTab('review'); } else if (f === 'done') { close(); if (!old) fileTrip(); } else if (ev.target === e) close(); else if (f === 'again' || f === 'back') { close(); S.tab = null; $('sheet').hidden = true; copyTrip(old, f === 'back'); }
     else if (f === 'drop') { const b = ev.target; if (b.dataset.sure) pastDo({ do: 'drop', id: old.id }).then(() => { close(); if (S.tab) renderTab(); }, x => notice(x.message)); else { b.dataset.sure = 1; b.textContent = 'Delete for good?'; } }
     else if (f === 'name') { const p = e.querySelector('p'), q = document.createElement('input'); if (e.querySelector('p input')) return; q.maxLength = 60; q.value = old.name; q.setAttribute('aria-label', 'Name for this trip'); p.replaceChildren(q); q.focus(); q.select(); ev.target.textContent = 'Save name'; ev.target.dataset.f = 'saveName'; }
     else if (f === 'saveName') { const q = e.querySelector('p input'), n = q.value.trim(); if (n) pastDo({ do: 'rename', id: old.id, name: n }).then(() => { old.name = n; q.parentElement.textContent = n; ev.target.textContent = 'Rename'; ev.target.dataset.f = 'name'; if (S.tab === 'past') renderTab(); }, x => notice(x.message)); } else if (f === 'passport') { close(); if (S.tab !== 'passport') openTab('passport'); } };
@@ -1493,7 +1506,7 @@ async function finishLine(arrived = false, old = null) {
 }
 /** Missed it? A trip that ended in the last day and a half shows its card the next time the app is opened. */
 function finishMissed() {
-  if (S.nav || S.editDay || S.tab || document.hidden || qs.has('sim') || !E.finished(S.days) || now() - S.days.days.at(-1).end > 36 * 3600) return; let seen; try { seen = localStorage.getItem('finished'); } catch { return; }
+  if (S.nav || S.editDay || S.tab || document.hidden || qs.has('sim') || !E.finished(S.days) || now() - S.days.days.at(-1).end > 36 * 3600 || S.days.open && (visit || now() - S.days.days.at(-1).end < 2 * 3600)) return; let seen; try { seen = localStorage.getItem('finished'); } catch { return; }
   if (seen !== S.days.days.at(-1).id) finishLine();
 }
 // ---- between trips: the map, the sky where you are, and ways to begin ----
@@ -1519,23 +1532,47 @@ const loadPast = () => api('/api/past', undefined, 12e3).then(pastGot).then(() =
 /** Leave the trip behind: this phone forgets it, and the app opens on the map. */
 async function goIdle() { S.nav = false; S.trip = null; sessionStorage.removeItem('carry'); clearTimeout(editTimer); await (await caches?.open('state'))?.put('/state/trip', new Response('null')).catch(() => {}); location.reload(); }
 /** File the driven days under Past trips. Anything planned but not driven stays under Recent. */
-async function fileTrip() { try { await pastDo({ do: 'finish' }); } catch (e) { return notice(`Can't put the trip away right now: ${e.message}`, 10); } await goIdle(); }
+async function fileTrip() { try { await sendCrumbs(true); const j = await pastDo({ do: 'finish' }); if (j.id) sessionStorage.setItem('filed', j.id); } catch (e) { return notice(`Can't put the trip away right now: ${e.message}`, 10); } await goIdle(); }
 /** An errand just clears itself once you're done looking at the screen. */
-function clearAfter(trip) { setTimeout(() => { if (S.nav || S.trip !== trip) return; if (S.tab || S.fill || document.hidden || !hushed()) return clearAfter(trip); fileTrip(); }, 15e3); }
+/** Legs added one at a time are legs; a trip planned in days has days. */
+const legWord = () => S.days?.open ? 'leg' : 'day';
+/** From here to somewhere new, as the next leg of the same trip. */
+function whereNext() {
+  const g = S.gps ?? visit; if (!g) return notice('No location yet. Try again in a moment.'); if (S.tab) openTab(S.tab);
+  draft = { from: { name: visit?.name ?? S.trip.to.name, lon: g.lon, lat: g.lat }, to: null, stops: [], leg: S.rec ? null : { base: S.trip, end: Math.floor(visit?.t ?? now()) } }; openTab('plan'); search($('sheetBody'), 'to');
+}
+async function addLeg({ base, end }) {
+  const t = S.trip; try {
+    if (!S.days?.days.length) { const j = await api('/api/days', { do: 'solo', trip: { ...base, route: base.full ?? base.route }, left: base.leftAt }, 15e3); await api('/api/days', { do: 'done', id: j.id, end: Math.max(end, (base.leftAt ?? 0) + 60) }, 15e3); }
+    const j = await api('/api/days', { do: 'add', trip: t }, 20e3), k = await api('/api/days', { do: 'start', id: j.id }, 20e3); S.days = k; if (S.trip === t) { t.day = j.id; saveTrip(); render(); } notice(`Next: ${t.to.name}, leg ${k.days.length} of this trip. Tap Start when you leave.`, 8);
+  } catch (e) { notice(`Directions are ready, but this leg isn't part of your trip yet: ${e.message}`, 12); }
+}
+/** Stopping short of where the leg was going. The rest of it becomes the next leg. */
+async function stopHere() {
+  const v = visit; try {
+    if (!S.trip.day) { const j = await api('/api/days', { do: 'solo', trip: { ...S.trip, route: S.trip.full ?? route() }, left: S.trip.leftAt }, 15e3); S.trip.day = j.id; }
+    const id = S.trip.day, to = S.trip.to.name, j = await api('/api/days', { do: 'split', id, at: { name: v.name, lon: v.lon, lat: v.lat } }, 20e3), { trip } = await api('/api/days', { do: 'load', id }, 15e3); S.days = j;
+    endNav(); S.trip = { ...S.trip, from: trip.from, to: trip.to, stops: [], departAt: null }; putRoute(trip.route, []); camera(); hereCard(); say(`Stopping here for now. ${to} is next, whenever you're ready.`);
+  } catch (e) { notice(`Can't end the leg here: ${e.message}`, 10); }
+}
+function clearAfter(trip) { setTimeout(() => { if (S.nav || S.trip !== trip) return; if (S.tab || S.fill || visit || S.routes || document.hidden || !hushed()) return clearAfter(trip); fileTrip(); }, 15e3); }
 async function copyTrip(x, reverse) {
   if (route()) return notice('Put away the trip you have now first. It\'s in Days.', 8); notice(reverse ? 'Working out the way back. This can take half a minute…' : 'Setting it up…', 90);
   try { const j = await api('/api/past', { do: 'copy', id: x.id, reverse, freeways: !!S.set.freeways }, 170e3); S.days = j; await startDay(j.days[0].id, `${j.name}, day 1,`); } catch (e) { notice(`Couldn't set that up: ${e.message}`, 10); }
 }
 async function record(on) {
-  if (on) { try { localStorage.setItem('rec', JSON.stringify({ odo: used.odoM })); await pastDo({ do: 'record', at: Math.floor(now()) - 1 }); } catch (e) { return notice(`Can't start recording: ${e.message}`); } recordFix.halt = null; if (S.gps) dropCrumb({ ...S.gps, t: now() }, true); lockScreen(); if (S.tab) openTab(S.tab); camera(); render(); return notice('Recording. Just drive, and keep this screen open.', 8); }
+  if (on) { try { localStorage.setItem('rec', JSON.stringify({ odo: used.odoM })); await pastDo({ do: 'record', at: Math.floor(now()) - 1 }); } catch (e) { return notice(`Can't start recording: ${e.message}`); } if (S.gps) dropCrumb({ ...S.gps, t: now() }, true); lockScreen(); if (S.tab) openTab(S.tab); camera(); render(); return notice('Recording. Just drive, and keep this screen open.', 8); }
   notice('Putting your trip together…', 90); if (S.gps) dropCrumb({ ...S.gps, t: now() }, true);
   try { await sendCrumbs(true); const j = await pastDo({ do: 'stop' }, 170e3); if (!S.nav) lock?.release().catch(() => {}); $('notice').hidden = true; S.tab = null; $('sheet').hidden = true; render(); showPast(j.id, true); } catch (e) { notice(`Not saved yet, still recording: ${e.message}`, 12); }
+}
+/** Log exactly where and when the car stood, so stops can be found later. */
+function markHalt(g) {
+  const m = markHalt; if ((g.speed ?? 0) < 1) { m.at ??= g; if (g.t - m.at.t > 90 && !m.told) { m.told = true; dropCrumb({ ...g, t: m.at.t }, true); } } else if (g.speed > 4) { if (m.told) dropCrumb(g, true); m.at = null; m.told = false; }
 }
 /** While recording without directions: count the miles and mark where you've stood a while. */
 function recordFix(g, prev) {
   const dt = prev ? g.t - prev.t : 0, m = prev ? P.haversine([prev.lon, prev.lat], [g.lon, g.lat]) : 0; if (dt > 0 && m < 70 * dt && (g.speed ?? m / dt) > 1) { used.fuel += m; used.odoM += m; if (dt < 20) { used.odoS += dt; used.sleep += dt; used.meal += dt; } if (now() - (onFix.saved ?? 0) > 30) { onFix.saved = now(); saveUsed(); } }
-  if ((g.speed ?? 0) < 1) { recordFix.halt ??= g.t; if (g.t - recordFix.halt > 120 && !recordFix.told) { recordFix.told = true; dropCrumb(g, true); } } else if (g.speed > 4) { if (recordFix.told) dropCrumb(g, true); recordFix.halt = null; recordFix.told = false; }
-  dropCrumb(g); if (S.view !== 'free' && now() - (recordFix.cam ?? 0) > 10) { recordFix.cam = now(); camera(); render(); }
+  markHalt(g); dropCrumb(g); if (S.view !== 'free' && now() - (recordFix.cam ?? 0) > 10) { recordFix.cam = now(); camera(); render(); }
 }
 async function showPast(id, fresh = false) { try { const x = await api('/api/past', { do: 'load', id }, 15e3); finishLine(false, { ...x, fresh }); } catch (e) { notice(`Can't open that trip: ${e.message}`); } }
 const keepRecent = () => api('/api/saved', { do: 'recent', trip: S.trip }, 15e3).then(j => { S.savedList = j; }).catch(() => {});
@@ -2109,8 +2146,8 @@ function reportList() {
 }
 
 // ---- choosing routes ----
-async function compare(from, to, stops) {
-  S.routes = { busy: true, from, to, stops };
+async function compare(from, to, stops, leg = null) {
+  S.routes = { busy: true, from, to, stops, leg };
   if (S.tab !== 'routes') openTab('routes'); else renderTab();
   try {
     const { routes } = await api('/api/compare', { from, to, stops }, 120e3);
@@ -2129,19 +2166,19 @@ async function compare(from, to, stops) {
         return { route: r, sched, risk: p.some(x => x.known) ? P.risk(p, sched, Infinity, 'sev') : null, worst: w.sev > (w.w?.sev ?? 0) ? topAlert(w).name : w.w?.label, pts };
       } catch { return { route: r, sched: P.schedule(r, o), risk: null, pts: [] }; }
     }));
-    S.routes = { list, from, to, stops };
+    S.routes = { list, from, to, stops, leg };
   } catch (e) { S.routes = null; notice(`Couldn't find routes: ${e.message}`, 10); }
   if (S.tab === 'routes') renderTab();
 }
 function choose(r) {
-  const { from, to, stops, list } = S.routes, old = S.trip;
+  const { from, to, stops, list, leg } = S.routes, old = leg ? null : S.trip;
   // Keep chosen rest and truck stops that this highway also passes.
   const kept = (old?.stops ?? []).filter(s => s.kind && !s.done && P.project(r, [s.lon, s.lat]).off < 2500);
   S.trip = { from, to, stops: [...stops.map(({ name, lon, lat, sec }, i) => ({ name, lon, lat, sec, d: r.legEnds[i] })), ...kept], departAt: S.nav ? null : old?.departAt ?? null, stayFrom: S.nav ? null : old?.stayFrom ?? null, hold: null, tpl: old && old.to.lon === to.lon && old.to.lat === to.lat ? old.tpl : null };
   S.samples = list.find(x => x.route === r)?.pts ?? [];
   setRoute(r, S.trip.stops.filter(s => !s.kind));
   if (kept.length) applyStops();
-  S.routes = null; draft = null; S.range = S.nav ? S.range : Infinity; openTab(S.tab);
+  S.routes = null; draft = null; S.range = S.nav ? S.range : Infinity; openTab(S.tab); if (leg) addLeg(leg);
   if (!S.nav) S.view = 'overview';
   camera();
 }
@@ -2496,11 +2533,11 @@ function speakWeather() {
   if (lead < 120 || lead > 1200 || (wetSaid !== null && Math.abs(wetSaid - togo) < 40 * MI) || (st && Math.abs(st.from.d - wet.from.d) < 12 * MI)) return;
   wetSaid = togo; say(`${wet.label} in ${Math.round(lead / 60)} minutes, near ${town(wet.from)}, for about ${Math.max(5, Math.round(wet.lengthM / MI / 5) * 5)} miles.`);
 }
-const pumps = () => [...S.trip.stops.filter(x => x.kind === 'gas' || x.kind === 'truck'), ...S.pois.filter(x => x.kind === 'truck'), ...places.filter(x => x.uses.includes('gas'))];
+const pumps = () => [...(S.trip?.stops ?? []).filter(x => x.kind === 'gas' || x.kind === 'truck'), ...S.pois.filter(x => x.kind === 'truck'), ...places.filter(x => x.uses.includes('gas'))];
 const truckNear = p => pumps().some(x => P.haversine([x.lon, x.lat], [p.lon, p.lat]) < 500);
 /** The station you're at, with its town. The day may already be over, or the next one loaded. */
 function stationHere(p) {
-  const s = F.stationAt(p, pumps(), [S.trip.to, S.trip.from], P.haversine), r = route(), j = r && P.project(r, [p.lon, p.lat]);
+  const s = F.stationAt(p, pumps(), S.trip ? [S.trip.to, S.trip.from] : [], P.haversine), r = route(), j = r && P.project(r, [p.lon, p.lat]);
   return { name: s?.name ?? '', town: s?.town || (j && j.off < 3000 ? townAt(j.d) : '') };
 }
 /** You stood still somewhere and have moved on. Work out what that did for fuel and sleep, planned or not. */
@@ -2517,20 +2554,21 @@ function stoodStill(at, sec) {
 let visit = null, leaving = null, stood = null, almost = null, visitSmall = false; // leaving: just told us, still in the lot
 try { visit = JSON.parse(localStorage.getItem('visit')); } catch {}
 const setVisit = v => { visit = v; almost = null; localStorage.setItem('visit', JSON.stringify(v)); hereCard(); };
-const whereabouts = () => ({ stops: active(), known: [...pumps(), ...places], end: S.nav ? S.trip.to : null });
+const whereabouts = () => ({ stops: route() ? active() : [], known: [...pumps(), ...places], end: S.nav ? S.trip.to : null });
 function hereFix(g, prev) {
   stood = H.dwell(stood, g, prev);
   if (visit) return H.gone(visit, g) ? leave(false) : hereCard();
   if (leaving && P.haversine([leaving.lon, leaving.lat], [g.lon, g.lat]) > 500) leaving = null;
-  if (!route() || S.trip.paused || S.editDay || leaving) { almost = null; return hereCard(); }
+  if (!route() && !S.rec || S.trip?.paused || S.editDay || leaving) { almost = null; return hereCard(); }
   const w = whereabouts(), x = H.placeAt(g, w); if (H.parked(stood, x, g.t)) return arrive(x);
   almost = H.nearly(g, w, g.speed ?? 0, stood, g.t); hereCard();
 }
 /** You're here, whether you said so or the car stopped. x: {p, stop, end} */
 function arrive(x) {
   const g = S.gps ?? x.p, p = x.p, t = stood?.t ?? now(); if (x.stop && !x.stop.at) { x.stop.at = t; saveTrip(); }
-  const name = p.name ?? (townAt(S.d) ? `Stop near ${townAt(S.d).split(',')[0]}` : 'This stop'), town = p.town ?? (onRoute ? townAt(S.d) : '') ?? '';
+  const near = route() ? townAt(S.d) : sky.pt?.town, name = p.name ?? (near ? `Stop near ${near.split(',')[0]}` : 'This stop'), town = p.town ?? (onRoute ? townAt(S.d) : '') ?? '';
   visitSmall = false; setVisit({ t, lon: g.lon, lat: g.lat, name, town, place: { id: p.src ?? p.id ?? null, osms: p.osms ?? [], kind: p.kind ?? 'place', major: !!p.major, name, town, lon: p.lon ?? g.lon, lat: p.lat ?? g.lat } });
+  if (!qs.has('sim')) keepSeen({ lon: g.lon, lat: g.lat, t, name: p.name ?? '', town, kind: p.kind ?? 'place' });
   if (x.end) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); endNav(); } else { hush(); renderBanner(); }
 }
 /** The drive that comes after this place, if the trip has one. */
@@ -2539,7 +2577,7 @@ function nextLeg() {
   if (c.state !== 'done' && c.id === S.trip.day) return { ...c, n: v.cur + 1, ready: true };
   const d = v.days[v.cur + 1]; return d ? { ...d, n: v.cur + 2 } : null;
 }
-async function driveNext() { const n = nextLeg(); if (!n) return; if (!n.ready) await startDay(n.id, `Day ${n.n}`); if (S.trip.day === n.id) startNav(); }
+async function driveNext() { const n = nextLeg(); if (!n) return; if (!n.ready) await startDay(n.id, `${S.days?.open ? 'Leg' : 'Day'} ${n.n}`); if (S.trip.day === n.id) startNav(); }
 /** Off again. Told: start directions now. Noticed: pick them back up, or offer the next day. */
 function leave(told) {
   const v = visit, n = nextLeg(); setVisit(null);
@@ -2551,14 +2589,15 @@ function leave(told) {
 function hereCard() {
   const old = document.querySelector('.visit'), n = visit && nextLeg(), gas = visit && S.fuel?.list.concat(fuelQ).some(e => !e.auto && e.t > visit.t - 300), f = visit && L.favOf(places, visit.place), b = (a, l, on) => `<button type="button" data-v="${a}"${{ like: ' aria-label="I like it"', avoid: ' aria-label="I don\'t like it"', note: ' aria-label="Notes and tags"' }[a] ?? ''}${on == null ? '' : ` aria-pressed="${!!on}"`}>${l}</button>`;
   const html = visit ? `<div data-v="fold"><b>📍 ${esc(visit.name)}</b><small>Here ${span(Math.max(60, now() - visit.t))}${f && useText(f) ? ` · ${esc(useText(f))}` : ''}</small></div>`
-      + `<div class="acts">${visitSmall ? '' : b('fuel', gas ? '⛽ Logged ✓' : '⛽ Log fuel') + b('like', '👍', f?.like === 1) + b('avoid', '👎', f?.like === -1) + b('note', '✏️')}${S.nav || n ? b('go', n ? `Start day ${n.n}` : 'Leaving now') : b('close', 'Close')}</div>`
+      + `<div class="acts">${visitSmall ? '' : b('fuel', gas ? '⛽ Logged ✓' : '⛽ Log fuel') + b('like', '👍', f?.like === 1) + b('avoid', '👎', f?.like === -1) + b('note', '✏️')}${S.nav || n ? b('go', n ? `Start ${legWord()} ${n.n}` : 'Leaving now') : ''}${S.nav ? (visitSmall ? '' : b('short', 'Stop for now')) : `${route() ? b('next', 'Where next?') : ''}${n ? '' : b('close', 'Close')}`}</div>`
     : almost ? `<div class="acts">${b('here', `📍 ${almost.name ? `I'm at ${esc(almost.name)}` : 'I\'m stopping here'}`)}</div>` : '';
   if (hereCard.was === html && (!html || old)) return; hereCard.was = html; if (!html) return old?.remove();
   const e = old ?? document.createElement('div'); e.className = 'tale visit'; e.setAttribute('role', 'region'); e.setAttribute('aria-label', 'This place'); e.innerHTML = html; if (!old) $('top').append(e);
   e.onclick = ev => {
     const a = ev.target.closest('[data-v]')?.dataset.v; if (!a) return;
-    if (a === 'here') return arrive(H.placeAt(S.gps, whereabouts()) ?? { p: almost, stop: active().includes(almost) ? almost : null, end: almost === S.trip.to });
+    if (a === 'here') return arrive(H.placeAt(S.gps, whereabouts()) ?? { p: almost, stop: route() && active().includes(almost) ? almost : null, end: !!S.trip && almost === S.trip.to });
     if (a === 'fold') { visitSmall = !visitSmall; return hereCard(); } if (a === 'go') return leave(true); if (a === 'close') { leaving = { lon: visit.lon, lat: visit.lat }; return setVisit(null); }
+    if (a === 'next') return whereNext(); if (a === 'short') return stopHere();
     if (a === 'fuel') { if (S.tab !== 'fuel') openTab('fuel'); return; }
     const have = L.favOf(places, visit.place), fav = have ?? newPlace(visit.place);
     if (a === 'note') { S.open = { fav, isNew: !have }; S.tab = 'stops'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; return renderButtons(); }
@@ -2617,7 +2656,7 @@ function onFix(g) {
   if (dt > 0 && dt < 20) { if (g.speed > 1 && moved < 70 * dt) { used.fuel += moved; used.odoM += moved; used.odoS += dt; used.sleep += dt; used.meal += dt; } }
   else if (prev && onRoute && S.d > before && S.d - before < 45 * dt) { used.fuel += S.d - before; used.odoM += S.d - before; const h = Math.min(dt, (P.modelTime(route(), S.d) - P.modelTime(route(), before)) * S.set.pace); used.sleep += h; used.odoS += h; used.meal += h; }
   if (now() - (onFix.saved ?? 0) > 30) { onFix.saved = now(); if (!qs.has('sim')) saveUsed(); }
-  if (!qs.has('sim')) dropCrumb(g); trackHalt(g, prev); trackStops(g);
+  if (!qs.has('sim')) { markHalt(g); dropCrumb(g); } trackHalt(g, prev); trackStops(g);
   if (visit) { renderGauge(); renderBanner(); renderNear(); return; } // parked: no turns, no rerouting
   const p = S.trip.paused;
   if (p) {
@@ -2650,6 +2689,7 @@ function startNav(quietly = false, resumed = false) {
   if (!quietly && S.trip.day && !qs.has('sim')) api('/api/days', { do: 'left', id: S.trip.day }, 15e3).catch(() => {});
   if (!resumed) { if (visit || S.gps) leaving = { lon: (S.gps ?? visit).lon, lat: (S.gps ?? visit).lat }; setVisit(null); } // a reload while parked is still parked
   if (!quietly && !resumed && !S.trip.day && !S.rec && !qs.has('sim') && S.days && !S.days.days.length && route().dist > 80e3) { const t = S.trip; api('/api/days', { do: 'solo', trip: t }, 15e3).then(j => { S.days = j; if (S.trip === t) { t.day = j.id; saveTrip(); } }).catch(() => {}); } // long enough to be a trip
+  if (!S.trip.day && !resumed) { S.trip.full = route(); S.trip.leftAt = Math.floor(now()); }
   stayed(); S.nav = true; S.trip.nav = true; S.trip.departAt = null; S.view = 'drive'; if (S.range === Infinity) S.range = 12; S.tab = null; $('sheet').hidden = true; said.clear(); halt = null; paceAcc = { model: 0, real: 0 };
   lockScreen(); saveTrip(); if (!quietly) say('Starting.');
   if (S.gps) { match(true); if (offCount) { onRoute = false; reroute(); } }
@@ -2749,5 +2789,6 @@ if (route()) {
   camera(true); refresh(); loadStops(); placeSights(); setTimeout(loadSights, 3000); loadWork(); loadReport();
 } else { S.trip = null; S.set.radar = true; loadSky(); render(); }
 loadPast(); if (S.rec) lockScreen();
+{ const id = sessionStorage.getItem('filed'); sessionStorage.removeItem('filed'); if (id && !route()) api('/api/past', { do: 'load', id }, 15e3).then(x => notice(`${x.name} is in Past trips.`, 8)).catch(() => {}); }
 if (now() - +localStorage.getItem('fuelBack') < 1800) { localStorage.removeItem('fuelBack'); S.fill = savedFill() ?? newFill(); openTab('fuel'); takeShots(); }
 else if (savedFill(true)) { S.fill = savedFill(true); keepDraft(); openTab('fuel'); notice('Your phone closed the page during the photo. What you\'d filled in is still here.', 10); }
