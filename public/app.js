@@ -9,6 +9,7 @@ import { sentences, voiceChoices } from '/aloud.js';
 import * as T from '/stories.js';
 import { drift, nextPicture, nextView, show as showFun, sideOf } from '/fun.js';
 import * as W from '/wildlife.js';
+import * as Rn from '/rain.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
 
@@ -441,6 +442,20 @@ function showRadar() {
   tag.hidden = !S.set.radar || (S.nav && tag.textContent === 'Live radar');
   return id;
 }
+/** Reads the live radar along the next hour of road every five minutes. Only ever a quiet line on the top card. */
+const rain = { at: 0, tried: 0, id: null, next: null };
+async function readRain() {
+  const r = route(); if (!r || document.hidden || !S.nav || !S.set.radar || now() - rain.tried < (rain.at === rain.tried ? 300 : 60)) return; rain.tried = now();
+  const list = Rn.spots(r, S.d), tiles = new Map(), at = rain.tried;
+  try {
+    await Promise.all([...new Set(list.map(p => `${p.x}/${p.y}`))].map(async k => {
+      const res = await fetch(`/tiles/radar/nexrad-n0q-900913/${Rn.Z}/${k}?v=r${Math.floor(at / 300)}`, { signal: AbortSignal.timeout(20e3) }); if (!res.ok) throw new Error(`radar ${res.status}`);
+      const bmp = await createImageBitmap(await res.blob()), c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close(); tiles.set(k, g.getImageData(0, 0, 256, 256).data); c.width = c.height = 0;
+    }));
+    for (const p of list) { const t = tiles.get(`${p.x}/${p.y}`), i = (p.py * 256 + p.px) * 4; p.v = Rn.strength(t[i], t[i + 1], t[i + 2], t[i + 3]); }
+    Object.assign(rain, { at, id: r.id, next: Rn.firstShower(list) }); compute();
+  } catch (e) { console.warn('rain', e.message); }
+}
 /** Runs every few seconds: moves to the newest radar and reloads whatever failed. */
 function radarTick() {
   if (document.hidden || !ready || playing || dragging) return;
@@ -449,7 +464,7 @@ function radarTick() {
     const base = frameBase(f), n = tries.get(base) ?? 0, at = failed.get(`${base}:${n}`);
     if (at && now() - at > Math.min(60, 5 * 2 ** n)) { if (tries.size > 50) tries.clear(); tries.set(base, n + 1); }
   }
-  showRadar();
+  showRadar(); readRain();
 }
 setInterval(radarTick, 4000);
 
@@ -657,6 +672,7 @@ function renderCard() {
     if (gaps) { sev = 1; head = `Nothing hazardous so far, but ${Math.ceil(gaps / pts.length * 100)}% of the forecast hasn't loaded`; }
     if (blind) head = 'Forecast looks OK, but official warnings couldn\'t be checked';
     sub = storm ? `Next: ${esc(stormName(storm))}, ${esc(storm.from.town ?? '')}, ${clock(storm.from.t, storm.from.d)}` : 'As far as the forecast reaches';
+    const wetNow = S.scrub === null && !blind && now() - rain.at < 900 && rain.id === route()?.id ? Rn.rainLine(rain.next, S.d, p?.w?.temp) : ''; if (wetNow) sub = wetNow;
   }
   // What the road crews report beats a forecast, except for something worse and sooner.
   const rough = S.scrub === null && roughAhead();
@@ -2397,7 +2413,7 @@ function onFix(g) {
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
     if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
     speakGuidance(); watchBorders(); watchLands(); watchTales(); rollGoodies(S.d); watchViews(); watchLimits(); watchWild(); watchPictures();
-    const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
+    const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase().replace(/ *\/ */g, ' or ')}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     if (g.speed > 13) for (const w of S.work) {
       if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;
       const line = P.workCall(w, S.d, workSaid, { turnBefore: route().steps.some(s => s.d > S.d && s.d < w.d + MI) }); if (line) { if (!w.closed && !['crash', 'incident'].includes(w.kind)) worksite = { d: w.d, kind: 'work' }; say(line); break; }

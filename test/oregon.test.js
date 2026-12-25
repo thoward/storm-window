@@ -29,3 +29,7 @@ test('Oregon: times without a zone are Oregon time', () => {
   const t = Date.parse('2026-12-25T14:00:00Z') / 1000; for (const s of ['2026-12-25T06:00:00', '2026-12-25T06:00:00-08:00', '2026-12-25T14:00:00Z', '2026-12-25T06:00:00.123']) assert.equal(Math.floor(oregonTime(s)), t);
   assert.equal(oregonTime('2026-07-01T06:00:00'), Date.parse('2026-07-01T13:00:00Z') / 1000); assert.equal(oregonTime(''), null);
 });
+test('water on the road is serious, even with nothing frozen', () => {
+  const r = bend(E, W), a = r.coords[60], b = r.coords[210], one = (text, advisory = '') => P.place511(r, [{ state: 'OR', road: 'I-84', num: '84', dir: '', text, level: 1, advisory, restriction: '', at: 1, line: [[a, b]] }])[0].serious;
+  assert.ok(one('Standing Water / Flooding')); assert.ok(one('Wet', 'Water over the road near milepost 60')); assert.ok(!one('Wet')); assert.ok(!one('Dry', 'Flood watch until 6 PM'));
+});
