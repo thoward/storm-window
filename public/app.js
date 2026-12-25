@@ -2059,10 +2059,10 @@ function ding(down = false) {
 }
 /** A bowstring let go, low and quiet: you're right on the limit. A burst of noise going round a short loop, losing its edge each time. */
 function twang(ctx = audio) {
-  if (ctx === audio) soundAt = now(); const sr = ctx.sampleRate, n = Math.round(sr / 147), b = ctx.createBuffer(1, Math.round(sr * 0.7), sr), x = b.getChannelData(0);
-  for (let i = 0; i < x.length; i++) x[i] = i < n ? Math.random() * 2 - 1 : 0.4965 * (x[i - n] + x[i - n + 1]);
-  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime + 0.02; s.buffer = b; s.playbackRate.setValueAtTime(1.22, t); s.playbackRate.exponentialRampToValueAtTime(1, t + 0.12);
-  f.type = 'lowpass'; f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.4); g.gain.setValueAtTime(0.13, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.55); s.connect(f).connect(g).connect(ctx.destination); s.start(t); s.stop(t + 0.6);
+  if (ctx === audio) soundAt = now(); const sr = ctx.sampleRate, n = Math.round(sr / 98), b = ctx.createBuffer(1, Math.round(sr * 1.3), sr), x = b.getChannelData(0);
+  for (let i = 0; i < x.length; i++) x[i] = i < n ? Math.random() * 2 - 1 : 0.4985 * (x[i - n] + x[i - n + 1]);
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime + 0.02; s.buffer = b; s.playbackRate.setValueAtTime(1.18, t); s.playbackRate.exponentialRampToValueAtTime(1, t + 0.16);
+  f.type = 'lowpass'; f.frequency.setValueAtTime(2200, t); f.frequency.exponentialRampToValueAtTime(420, t + 0.8); g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 1.05); s.connect(f).connect(g).connect(ctx.destination); s.start(t); s.stop(t + 1.1);
 }
 // Ground height comes from terrain tiles: steadier than phone GPS altitude, and it can load ahead.
 const ELEV_Z = 11, terrain = new Map();
