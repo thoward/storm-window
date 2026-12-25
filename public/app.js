@@ -11,6 +11,7 @@ import { drift, nextPicture, nextView, show as showFun, sideOf } from '/fun.js';
 import * as W from '/wildlife.js';
 import * as Rn from '/rain.js';
 import * as H from '/here.js';
+import * as E from '/finish.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
 
@@ -916,6 +917,7 @@ const TABS = {
       ${d.state === 'next' ? `<label class="f">Leave at<select data-wake="${d.id}">${hours(d)}</select></label><div class="chips"><button data-work="${d.id}">Plan this day</button>${i === v.cur + 1 && !S.nav && !S.editDay ? `<button data-start="${d.id}">Drive this next</button>` : ''}<button data-drop="${d.id}" aria-label="Remove day ${i + 1}">Remove</button></div>` : ''}${d.state === 'now' && !d.end ? '' : ''}</div></div>`;
     box.innerHTML = (S.editDay ? `<p>You're planning ${esc(S.editDay.label)}.</p><button class="primary" id="dBack">Back to today</button>` : '') + (v.days.length ? `<p><b>Day ${v.cur + 1} of ${v.days.length}</b> · ${miles(total)} in all${end.end ? ` · ${esc(end.to)} about ${T(end.end, end.endOff)}` : ''}</p>${v.days.map(dayRow).join('')}` : '<p>Split a long trip into days. The route you have now becomes day 1.</p>')
       + (route() && !S.editDay ? `<h3>Add a day</h3><button class="wide" id="dAdd">Choose where to go next</button>${S.savedList?.trips.length ? `<label class="f">Or a saved route<select id="dSaved"><option value="">Choose</option>${S.savedList.trips.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>` : ''}${v.days.length && v.days[v.cur]?.state === 'now' && !S.nav ? '<button class="wide" id="dDone">I\'m done driving for today</button>' : ''}` : '');
+    if (E.finished(v)) { const p = document.createElement('button'); p.className = 'wide'; p.textContent = '🏁 See how the trip added up'; p.onclick = () => { openTab('days'); finishLine(); }; box.prepend(p); }
     { const p = document.createElement('button'); p.className = 'wide'; p.textContent = '🛂 Passport: places you\'ve been'; p.onclick = () => openTab('passport'); box.append(p); }
     const q = s => box.querySelector(s), all = (s, f) => box.querySelectorAll(s).forEach(f), n = id => `day ${v.days.findIndex(d => d.id === id) + 1}`, go = b => daySend(b).then(() => { if (S.tab === 'days') renderTab(); }, e => notice(`That didn't work: ${e.message}`));
     all('[data-wake]', s => s.onchange = () => { s.blur(); go({ do: 'wake', id: s.dataset.wake, wake: +s.value }); }); all('[data-work]', b => b.onclick = () => workOn(b.dataset.work, n(b.dataset.work))); all('[data-start]', b => b.onclick = () => startDay(b.dataset.start, n(b.dataset.start).replace('d', 'D')));
@@ -1380,7 +1382,7 @@ function putRoute(r, stops) { S.trip.stops = stops; r.legEnds = [...stops.map(s 
 const DAY_ICON = { done: '✓', now: '🚗', next: '📅' }, daySend = (b, ms = 30e3) => api('/api/days', b, ms).then(j => { S.days = j; render(); return j; });
 async function loadDays() {
   try { S.days = await api('/api/days', undefined, 20e3); } catch { return; }
-  const d = S.days.days[S.days.cur]; if (d && !S.editDay && route() && !S.trip.day && d.loaded) { S.trip.day = d.id; saveTrip(); } if (S.tab === 'days' && !document.activeElement?.matches('#sheet input, #sheet select')) renderTab(); render();
+  const d = S.days.days[S.days.cur]; if (d && !S.editDay && route() && !S.trip.day && d.loaded) { S.trip.day = d.id; saveTrip(); } if (S.tab === 'days' && !document.activeElement?.matches('#sheet input, #sheet select')) renderTab(); render(); finishMissed();
 }
 setTimeout(loadDays, 3000); setInterval(() => { if (!document.hidden) loadDays(); }, 180e3);
 /** A new day, from where the trip ends now. */
@@ -1412,10 +1414,38 @@ async function startDay(id, label) {
     S.samples = []; S.range = Infinity; S.view = 'overview'; draft = null; putRoute(trip.route, trip.stops); S.tab = null; openTab('depart'); camera(); notice(`${label} is ready. Tap Start when you leave.`, 8); loadDays();
   } catch (e) { notice(`Can't set up that day: ${e.message}`); }
 }
-/** Arrived: close the day and offer the next one. */
+/** Arrived: close the day and mark it. The last one gets the finish line. */
 function dayDone() {
-  const v = S.days, i = v?.days.findIndex(d => d.id === S.trip.day) ?? -1; if (i < 0) return; api('/api/days', { do: 'done', id: S.trip.day }, 15e3).then(j => { S.days = j; render(); }, () => {});
-  if (!v.days[i + 1]) notice('That\'s the whole trip. You made it!', 20);
+  const v = S.days, i = v?.days.findIndex(d => d.id === S.trip.day) ?? -1, sim = qs.has('sim'); if (i < 0) return void afterTalk(() => { flourish(); splash('🏁', 'You made it', S.trip.to.name, ''); });
+  const mark = () => { const d = S.days.days[i], n = S.days.days[i + 1]; if (!n) return finishLine(true); if (d) afterTalk(() => { flourish(true); splash('🏁', `Day ${i + 1} done`, miles(d.dist), `Next: ${n.to}`); say(`That's day ${i + 1} done, ${Math.round(d.dist / MI)} miles.`); }); };
+  if (sim) return; api('/api/days', { do: 'done', id: S.trip.day }, 12e3).then(j => { S.days = j; render(); }, () => { const d = S.days?.days[i]; if (d) Object.assign(d, { state: 'done', end: now() }); }).then(mark);
+}
+/** Once the voice is finished, or after 20 seconds. */
+function afterTalk(then, since = now()) { if (hushed() || now() - since > 20) then(); else setTimeout(() => afterTalk(then, since), 400); }
+/** Wooden bars, warm and unhurried: a climb that lands on the home chord. A day's end gets only the landing. Returns how long it takes. */
+function flourish(short = false, ctx = audio) {
+  if (!ctx || ctx === audio && ctx.state !== 'running') return 0; if (ctx === audio) soundAt = now(); const t0 = ctx.currentTime + 0.04, warm = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 1800; warm.connect(ctx.destination);
+  const bar = (hz, at, vol, len) => [[1, 1, 1], [3.93, 0.16, 0.3], [9.2, 0.04, 0.1]].forEach(([k, v, l]) => { const o = ctx.createOscillator(), g = ctx.createGain(), t = t0 + at; o.frequency.value = hz * k; o.connect(g).connect(warm); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol * v, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0004, t + len * l); o.start(t); o.stop(t + len * l + 0.02); });
+  const land = short ? 0.36 : 1.32; (short ? [[196, 0], [261.6, 0.18]] : [[196, 0], [261.6, 0.2], [329.6, 0.4], [392, 0.6], [329.6, 0.84], [392, 1.04]]).forEach(([hz, at]) => bar(hz, at, 0.13, 0.6));
+  [[130.8, 0.12], [261.6, 0.1], [329.6, 0.08], [392, 0.08], [523.3, 0.1]].forEach(([hz, vol], i) => bar(hz, land + i * 0.028, vol, 1.5)); return (land + 1.5) * 1000;
+}
+/** The whole trip on one card. It opens by itself once, on arriving or the next time the app is opened, and any time from Days. Only arriving makes a sound. */
+async function finishLine(arrived = false) {
+  const v = S.days; if (!E.finished(v) || document.querySelector('.finish')) return; const id = v.days.at(-1).id; try { localStorage.setItem('finished', id); } catch {}
+  const [fuel, pass] = await Promise.all([api('/api/fuel', undefined, 8e3).catch(() => S.fuel), api('/api/passport', undefined, 8e3).catch(() => null)]); if (document.querySelector('.finish')) return;
+  const r = E.recap({ name: v.name, days: v.days, fills: fuel?.list, stamps: pass?.all, tank: S.set.tank }), tile = (n, l) => n ? `<div><b>${n}</b><small>${l}</small></div>` : '', num = n => n.toLocaleString('en-US'), last = document.activeElement;
+  const e = el('finish', `<div class="fin" role="dialog" aria-modal="true" aria-label="Trip finished"><i aria-hidden="true">🏁</i><h2>You made it!</h2><p>${esc(r.name)}</p><div class="big"><b>${num(r.miles)}</b> miles</div>
+    <div class="nums">${tile(r.days, r.days === 1 ? 'day' : 'days')}${tile(r.road && `${r.road} h`, 'on the road, stops included')}${tile(r.longest && num(r.longest), 'miles in the longest leg')}${tile(r.mpg && r.mpg.toFixed(1), 'miles per gallon')}${tile(r.spent && `${r.about ? '≈ ' : ''}$${Math.round(r.spent)}`, 'in gas')}${tile(r.states.length, r.states.length === 1 ? 'state' : 'states')}</div>
+    ${r.states.length ? `<div class="sts">${r.states.map((x, i) => `<span style="--i:${i}">${x.icon} ${esc(x.n)}</span>`).join('')}</div>` : ''}${r.legs.length > 1 ? `<ol>${r.legs.map(l => `<li><span>${esc(l.from)} → ${esc(l.to)}</span><b>${num(l.miles)}</b></li>`).join('')}</ol>` : ''}
+    <div class="acts"><button data-f="play">🔊 Play the finish</button><button data-f="passport">🛂 Passport</button><button class="primary" data-f="done">Done</button></div></div>`);
+  const party = () => { if (S.set.fun) r.states.forEach((x, i) => setTimeout(() => e.isConnected && floatUp(x.icon), i * 350)); unlockAudio(); const ms = flourish(); setTimeout(() => e.isConnected && say(E.words(r)), ms * 0.75); }, close = () => { e.remove(); removeEventListener('keydown', esq); last?.focus?.(); }, esq = k => { if (k.key === 'Escape') close(); };
+  e.onclick = ev => { const f = ev.target.dataset?.f; if (f === 'play') party(); else if (f === 'done' || ev.target === e) close(); else if (f === 'passport') { close(); if (S.tab !== 'passport') openTab('passport'); } };
+  addEventListener('keydown', esq); document.body.append(e); e.querySelector('[data-f=done]').focus({ preventScroll: true }); if (arrived) afterTalk(party);
+}
+/** Missed it? A trip that ended in the last day and a half shows its card the next time the app is opened. */
+function finishMissed() {
+  if (S.nav || S.editDay || S.tab || document.hidden || qs.has('sim') || !E.finished(S.days) || now() - S.days.days.at(-1).end > 36 * 3600) return; let seen; try { seen = localStorage.getItem('finished'); } catch { return; }
+  if (seen !== S.days.days.at(-1).id) finishLine();
 }
 const keepRecent = () => api('/api/saved', { do: 'recent', trip: S.trip }, 15e3).then(j => { S.savedList = j; }).catch(() => {});
 function openLook(x) { S.look = { ...x }; S.tab = 'saved'; $('sheet').hidden = false; renderTab(); $('sheet').scrollTop = 0; renderButtons(); loadLook(S.look); }
@@ -2580,7 +2610,7 @@ function watchGps() {
 }
 
 // ---- boot ----
-window.app = { twang, limits, knock, stopReading, S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
+window.app = { openTab, flourish, twang, limits, knock, stopReading, S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
 if (S.set.game === 2) { S.set.game = 1; S.set.fun = 0; saveSettings(); } // from when only the deer had a switch // handy in the console
 applyTheme(); render(); startGps();
 // New versions download in the background (sw.js). A finished one swaps itself in at a quiet moment, or when you tap Reload.
