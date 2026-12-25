@@ -2057,12 +2057,13 @@ function ding(down = false) {
     o.start(t); o.stop(t + 0.55);
   });
 }
-/** A bowstring let go, low and quiet: you're right on the limit. A burst of noise going round a short loop, losing its edge each time. */
+/** A thumb on an upright bass, low and quiet: you're right on the limit. The pitch holds still; the higher parts fade first, as they do in wood. */
 function twang(ctx = audio) {
-  if (ctx === audio) soundAt = now(); const sr = ctx.sampleRate, n = Math.round(sr / 98), b = ctx.createBuffer(1, Math.round(sr * 1.3), sr), x = b.getChannelData(0);
-  for (let i = 0; i < x.length; i++) x[i] = i < n ? Math.random() * 2 - 1 : 0.4985 * (x[i - n] + x[i - n + 1]);
-  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime + 0.02; s.buffer = b; s.playbackRate.setValueAtTime(1.18, t); s.playbackRate.exponentialRampToValueAtTime(1, t + 0.16);
-  f.type = 'lowpass'; f.frequency.setValueAtTime(2200, t); f.frequency.exponentialRampToValueAtTime(420, t + 0.8); g.gain.setValueAtTime(0.15, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 1.05); s.connect(f).connect(g).connect(ctx.destination); s.start(t); s.stop(t + 1.1);
+  if (ctx === audio) soundAt = now(); const t = ctx.currentTime + 0.02, warm = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 700; warm.connect(ctx.destination);
+  [[110, 0.13, 0.75], [220, 0.075, 0.42], [330, 0.03, 0.22], [441, 0.012, 0.12]].forEach(([hz, vol, len]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = hz; o.connect(g).connect(warm); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0004, t + len); o.start(t); o.stop(t + len + 0.02); });
+  // The thud of the thumb itself.
+  const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.06), ctx.sampleRate), x = b.getChannelData(0), n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); for (let k = 0; k < x.length; k++) x[k] = (Math.random() * 2 - 1) * (1 - k / x.length) ** 2;
+  n.buffer = b; f.type = 'lowpass'; f.frequency.value = 260; g.gain.value = 0.28; n.connect(f).connect(g).connect(ctx.destination); n.start(t);
 }
 // Ground height comes from terrain tiles: steadier than phone GPS altitude, and it can load ahead.
 const ELEV_Z = 11, terrain = new Map();
