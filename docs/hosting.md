@@ -167,6 +167,10 @@ Steps 1–4 are the useful minimum for choosing a mode per trip.
 - **Oregon road reports** (TripCheck) aren't covered.
 - **Repeat the last announcement:** a big "Say it again" button, showing the words too. `say()` in `public/app.js` already keeps the last text in `spoken`; store when and where it was said as well, so distances can be corrected ("in 2 miles" may be half a mile by the time it's repeated), and keep the last few for looking back.
 
+## Updating the app on a weak signal
+
+The phone opens the app from a complete saved copy. A new version downloads in the background, all files or none, then the app offers **Reload**. Until 2026-12-24 each file was fetched on every load with a 6 second limit, which could cut a file off partway or mix two versions, and the app then failed to open. After changing any file listed in `public/sw.js`, run `node tools/stamp.mjs`; a test fails if you forget.
+
 ## Later: talking with friends out loud
 
 - **Voice notes.** A friend records from their link and the driver hears their own voice, in line with directions and alerts. Speech at 24 kbit/s is about 90 KB for 30 seconds. Cap the length, and delete each note soon after it's heard unless it's kept.

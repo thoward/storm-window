@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { drift, nextPicture, pictureFor, sideOf } from '../public/fun.js';
+import { drift, nextPicture, nextView, pictureFor, sideOf } from '../public/fun.js';
 test('each alert gets the picture that matches, and serious ones get none', () => {
   for (const [t, k] of [['Light snow', 'snow'], ['Winter Weather Advisory', 'snow'], ['Spots of ice', 'ice'], ['Freezing rain', 'ice'], ['Slick in spots, snow', 'ice'], ['Heavy rain', 'rain'], ['Thunderstorms', 'rain'], ['Strong crosswind gusts', 'wind'], ['Road closed, ice', null], ['Blizzard Warning', null], ['Dense fog', null], ['Police incident, service road', null], ['', null]]) assert.equal(pictureFor(t), k, t);
 });
@@ -16,4 +16,9 @@ test('something to drive over stays put when ready, and keeps ahead when not', (
 test('which side of the road a place is on', () => {
   const a = [-118, 45], north = [-118, 45.1], west = [-118.1, 45];
   assert.equal(sideOf(a, north, [-117.9, 45.05]), 1); assert.equal(sideOf(a, north, [-118.1, 45.05]), -1); assert.equal(sideOf(a, west, [-118.05, 45.1]), 1);
+});
+test('a viewpoint gets a few miles of notice, only when you can pull straight in', () => {
+  const M = 1609.344, v = { type: 'viewpoint', off: 100, side: 1, d: 10 * M }, no = () => false;
+  assert.equal(nextView([v], 5 * M, no), null); assert.equal(nextView([v], 6.5 * M, no), v); assert.equal(nextView([v], 9.5 * M, no), null); assert.equal(nextView([v], 7 * M, () => true), null);
+  assert.equal(nextView([{ ...v, side: -1 }], 7 * M, no), null); assert.equal(nextView([{ ...v, off: 900 }], 7 * M, no), null); assert.equal(nextView([{ ...v, type: 'museum' }], 7 * M, no), null);
 });

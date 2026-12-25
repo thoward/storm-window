@@ -84,6 +84,7 @@ input[type=checkbox] { width: 26px; min-height: 26px; } input[type=search] { wid
 
 .maybe { border-style: dashed; opacity: .94; }
 button.wxm { min-height: 30px; }
+.vp { width: 34px; height: 34px; min-height: 0; padding: 0; border: 0; background: none; } .vp svg { display: block; filter: drop-shadow(0 1px 3px #0007); }
 #eta em { font-style: normal; font-weight: 650; color: var(--s2); }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
 .chips button { flex: 1 0 auto; padding: 8px 10px; font-size: 15px; }

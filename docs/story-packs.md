@@ -56,4 +56,4 @@ Start by asking, before building. Tribes decide what is shared, by whom and how.
 
 Turn the current stories into the first pack, and add the switch that turns packs on and off. Then make one themed pack to test choosing between two. Route 66 or grain elevators would work, since both can start from public sources.
 
-Related idea: each story you drive over goes on a shelf in the Passport, grouped by pack.
+Related: each story you drive over could go on a shelf in the Passport, grouped by pack. Packs can also come as part of a published road trip: see `road-trips.md`.

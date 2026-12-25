@@ -16,6 +16,8 @@ export function nextPicture(items, d, done) {
 export const drift = (at, d, speed, ready, gap = 6) => ready ? at : Math.max(at, d + speed * gap);
 /** Which side of the road a place is on: 1 is right, -1 is left. a and b are two points along the road. */
 export const sideOf = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0 ? -1 : 1;
+/** The next viewpoint you can pull straight into: close by, on the right, and 1 to 4 miles ahead. */
+export const nextView = (places, d, skip) => places.find(p => p.type === 'viewpoint' && p.off < 200 && (p.side > 0 || p.way !== undefined) && p.d - d > MILE && p.d - d < 4 * MILE && !skip(p)) ?? null;
 const many = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join(''), rnd = (a, b) => (a + Math.random() * (b - a)).toFixed(2);
 const ART = {
   // The deer emoji faces left, so it crosses from the right.

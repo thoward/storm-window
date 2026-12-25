@@ -7,7 +7,7 @@ import * as B from '/borders.js';
 import { visits as landVisits } from '/lands.js';
 import { sentences, voiceChoices } from '/aloud.js';
 import * as T from '/stories.js';
-import { drift, nextPicture, show as showFun, sideOf } from '/fun.js';
+import { drift, nextPicture, nextView, show as showFun, sideOf } from '/fun.js';
 import * as W from '/wildlife.js';
 import * as maplibregl from '/vendor/maplibre-gl.mjs';
 maplibregl.setWorkerUrl('/vendor/maplibre-gl-worker.mjs');
@@ -330,19 +330,21 @@ function slice(r, a, b) {
   return out;
 }
 let markers = [], pins = [];
+// The blue roadside sign for a viewpoint: a view opening out from where you stand.
+const VIEW_SIGN = '<svg viewBox="0 0 30 30" aria-hidden="true"><rect x="1" y="1" width="28" height="28" rx="5" fill="#0b4ea2" stroke="#fff" stroke-width="2"/><path d="M6 15 24 7v16z" fill="#fff"/></svg>';
 // Most important labels win when they would overlap.
 function placePins() {
   markers.forEach(m => m.remove()); markers = [];
   const boxes = [];
-  for (const { html, cls, at, tap, minZoom } of pins) {
+  for (const { html, cls, at, tap, minZoom, dx = 0 } of pins) {
     if (map.getZoom() < minZoom) continue;
-    const p = map.project(at); if (p.x < -200 || p.y < -200 || p.x > innerWidth + 200 || p.y > innerHeight + 200) continue;
-    const w = html.replace(/&#\d+;/g, 'x').length * 8 + 26, b = [p.x - w / 2, p.y - 36, p.x + w / 2, p.y - 6];
+    const p = map.project(at); p.x += dx; if (p.x < -200 || p.y < -200 || p.x > innerWidth + 200 || p.y > innerHeight + 200) continue;
+    const w = cls === 'vp' ? 34 : html.replace(/&#\d+;/g, 'x').length * 8 + 26, b = [p.x - w / 2, p.y - 36, p.x + w / 2, p.y - 6];
     if (boxes.some(o => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
     boxes.push(b);
     const e = document.createElement(tap ? 'button' : 'div'); e.className = cls; e.innerHTML = html;
-    if (tap) e.onclick = ev => { ev.stopPropagation(); tap(); };
-    markers.push(new maplibregl.Marker({ element: e, anchor: 'bottom', offset: [0, -8] }).setLngLat(at).addTo(map));
+    if (cls === 'vp') e.setAttribute('aria-label', 'Viewpoint'); if (tap) e.onclick = ev => { ev.stopPropagation(); tap(); };
+    markers.push(new maplibregl.Marker({ element: e, anchor: 'bottom', offset: [dx, -8] }).setLngLat(at).addTo(map));
   }
 }
 let pinAt = 0;
@@ -371,6 +373,7 @@ function drawRoute() {
     active().forEach(s => pin(`${stopIcon(s)} ${esc(s.name)}, ${span(s.sec)}`, 'wxm', [s.lon, s.lat], () => openStop(s)));
     S.plan.suggested.forEach(x => pin(`${stopIcon(x.poi)} ${esc(x.poi.name)}?`, 'wxm maybe', [x.poi.lon, x.poi.lat], () => openStop(x.poi, x.min)));
     S.favs.filter(p => p.d > d0 && p.like >= 0 && !favInTrip(p)).forEach(p => pin(`★ ${stopIcon(p)}`, 'wxm', [p.lon, p.lat], () => openStop(p), 6));
+    if (S.set.sights && catOf('viewpoint')) S.sights.filter(p => p.type === 'viewpoint' && p.d > d0 && !S.trip.stops.some(s => s.id === p.id)).forEach(p => pins.push({ html: VIEW_SIGN, cls: 'vp', at: [p.lon, p.lat], tap: () => openStop(p, p.min), minZoom: 9, dx: p.off < 400 ? p.side * 30 : 0 }));
     S.pois.filter(p => p.d > d0).forEach(p => pin(p.kind === 'rest' ? '🅿️' : '⛽', 'wxm maybe', [p.lon, p.lat], () => openStop(p), 7));
   }
   placePins();
@@ -1556,7 +1559,8 @@ async function loadSights() {
 }
 function placeSights() {
   const r = route(); if (!r) return; placeFavs(); placeBorders(); placeLands(); placeTales(); placeWild();
-  S.sights = [...rawSights, ...(picks ?? []).filter(p => P.reachable(r, p))].map(p => { const j = P.project(r, [p.lon, p.lat]); if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off }; })
+  const mine = (picks ?? []).filter(p => P.reachable(r, p)), named = p => p.plain && mine.some(o => o.type === p.type && P.haversine([o.lon, o.lat], [p.lon, p.lat]) < 500); // the same viewpoint, with a name
+  S.sights = [...rawSights.filter(p => !named(p)), ...mine].map(p => { const j = P.project(r, [p.lon, p.lat]), side = p.type === 'viewpoint' ? sideOf(P.pointAt(r, Math.max(0, j.d - 150)), P.pointAt(r, Math.min(r.dist, j.d + 150)), [p.lon, p.lat]) : undefined; if (p.hours && p.osm) hoursOf[p.osm] = p.hours; return { ...p, kind: 'sight', osms: p.osm ? [p.osm] : [], d: j.d, off: j.off, side }; })
     // The better it is, the farther off the road it may be.
     .filter(p => p.off < (p.score >= 5 ? 20e3 : p.score >= 3 ? 9e3 : 4e3) && p.d > 1000 && p.d < r.dist - 1000 && !(p.off > 4000 && p.d < 3000)).sort((a, b) => a.d - b.d);
 }
@@ -1647,6 +1651,15 @@ async function watchSights() {
   } finally { sightTrying = false; }
 }
 setInterval(watchSights, 10e3);
+// ---- viewpoints right beside the road: a few miles' notice, since the sign itself comes too late to decide ----
+const viewSaid = new Set();
+function watchViews() {
+  if (!S.set.sights || !catOf('viewpoint') || S.trip.paused || !onRoute || !S.plan || (S.gps?.speed ?? 0) < 8) return;
+  const p = nextView(S.sights, S.d, x => viewSaid.has(x.id) || sightTold.get(x.id) === 'no' || S.trip.stops.some(s => s.id === x.id)); if (!p) return;
+  const left = p.d - S.d, step = nextStep(); if (left > 1.8 * MI && (!hushed() || step && step.d - S.d < S.gps.speed * 30)) return; // waits for a quiet moment, but not past two miles
+  viewSaid.add(p.id); if (visitable(p, S.plan.sched.eta(p.d)) === false) return; tellSight(p, 'told'); const name = p.plain ? 'Viewpoint' : p.name;
+  offer(`${name} coming up on the right, in ${spokenMiles(left)}.`, `${name} · on the right in ${miles(left)}`, [['Add stop', () => { addStop(p, p.min, 'sight'); say(`Added ${name}.`); applyStops(); }], ['More', () => openStop(p, p.min)], ['No thanks', () => tellSight(p, 'no')]], 60);
+}
 /** Parked by a place you marked bad for something: say so before anyone gets out. Once per visit. */
 const warned = new Map();
 setInterval(() => {
@@ -2373,7 +2386,7 @@ function onFix(g) {
     if (g.speed > 11 && dt > 0 && dt < 20 && S.d > before && S.d - before < 60 * dt) { paceAcc.real += dt; paceAcc.model += P.modelTime(route(), S.d) - P.modelTime(route(), before); }
     if (paceAcc.real > 300) { S.set.pace = clamp(S.set.pace * 0.7 + 0.3 * paceAcc.real / Math.max(1, paceAcc.model), 0.7, 1.4); paceAcc = { model: 0, real: 0 }; saveSettings(); }
     if (route().dist - S.d < 60) { say(`You have arrived at ${S.trip.to.name}`); dayDone(); return endNav(); }
-    speakGuidance(); watchBorders(); watchLands(); watchTales(); rollGoodies(S.d); watchLimits(); watchWild(); watchPictures();
+    speakGuidance(); watchBorders(); watchLands(); watchTales(); rollGoodies(S.d); watchViews(); watchLimits(); watchWild(); watchPictures();
     const x = roughAhead(), k = x && `${x.state}${x.text}@${x.from ?? Math.round((route().dist - x.end) / 5000)}`; if (x && !reportSaid.has(k) && x.d - S.d < 10 * MI && g.speed > 13) { reportSaid.add(k); say(x.level >= 4 ? `${DOT[x.state]} reports the road closed ${x.d > S.d ? `in ${spokenMiles(x.d - S.d)}` : 'here'}.` : `${DOT[x.state]} reports: ${x.text.toLowerCase()}, ${x.d > S.d + 500 ? `starting in ${spokenMiles(x.d - S.d)}` : 'on this stretch'}.`); }
     if (g.speed > 13) for (const w of S.work) {
       if (w.d <= S.d || w.d - S.d > 5 * MI || (w.to && w.to < now()) || w.from > now()) continue;
@@ -2439,7 +2452,16 @@ function watchGps() {
 window.app = { S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
 if (S.set.game === 2) { S.set.game = 1; S.set.fun = 0; saveSettings(); } // from when only the deer had a switch // handy in the console
 applyTheme(); render(); startGps();
-if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+// New versions download in the background (sw.js). One that's finished takes over when the app is opened, or when you tap Reload.
+async function watchVersion() {
+  const sw = navigator.serviceWorker; let going = false; sw.addEventListener('controllerchange', () => { if (going) { going = false; location.reload(); } });
+  const reg = await sw.register('/sw.js'), go = () => { going = true; const send = () => { if (going) { reg.waiting?.postMessage('go'); setTimeout(send, 1000); } }; send(); }; // asked while the old version is busy, Chrome forgets, so keep asking
+  let told = null; const tell = () => { const w = reg.waiting; if (!w || !sw.controller || told === w) return; if (!$('notice').hidden) return setTimeout(tell, 20e3); told = w; ask('A new version is ready.', [['Reload', go], ['Later', () => {}]], 60); };
+  const watch = w => w?.addEventListener('statechange', () => { if (w.state === 'installed') tell(); }); watch(reg.installing); reg.addEventListener('updatefound', () => watch(reg.installing));
+  const check = () => reg.update().catch(() => {}); setInterval(check, 300e3); addEventListener('online', check);
+  if (reg.waiting && sw.controller) { told = reg.waiting; go(); setTimeout(() => { if (going) { going = false; told = null; tell(); } }, 5000); } // only in the first seconds, never in the middle of a drive
+}
+if ('serviceWorker' in navigator && isSecureContext) watchVersion().catch(() => {});
 S.trip = await api('/api/trip', undefined, 8000).catch(() => store.get('trip')) ?? null;
 if (route()) {
   S.trip.stops.forEach((s, i) => { s.d ??= route().legEnds[i]; });
