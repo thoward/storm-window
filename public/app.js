@@ -725,6 +725,7 @@ function renderMenu() {
 $('bMenu').onclick = () => showMenu($('menu').hidden);
 map.on('click', () => showMenu(false));
 new ResizeObserver(() => document.documentElement.style.setProperty('--dock', `${$('dock').offsetHeight}px`)).observe($('dock'));
+new ResizeObserver(() => document.documentElement.style.setProperty('--side', `${$('side').offsetHeight}px`)).observe($('side'));
 new ResizeObserver(() => document.documentElement.style.setProperty('--ban', `${$('banner').offsetHeight}px`)).observe($('banner'));
 /** How far to the next truck stop, rest area and road work. */
 function renderNear() {
@@ -2389,9 +2390,9 @@ function leave(told) {
   } else if (told) { if (n) driveNext(); } else if (n) ask(`Leaving ${v.name}. Start day ${n.n} to ${n.to}?`, [['Start', driveNext], ['Not yet', () => {}]], 900);
 }
 function hereCard() {
-  const old = document.querySelector('.visit'), n = visit && nextLeg(), gas = visit && S.fuel?.list.concat(fuelQ).some(e => !e.auto && e.t > visit.t - 300), f = visit && L.favOf(places, visit.place), b = (a, l, on) => `<button type="button" data-v="${a}"${on == null ? '' : ` aria-pressed="${!!on}"`}>${l}</button>`;
+  const old = document.querySelector('.visit'), n = visit && nextLeg(), gas = visit && S.fuel?.list.concat(fuelQ).some(e => !e.auto && e.t > visit.t - 300), f = visit && L.favOf(places, visit.place), b = (a, l, on) => `<button type="button" data-v="${a}"${{ like: ' aria-label="I like it"', avoid: ' aria-label="I don\'t like it"', note: ' aria-label="Notes and tags"' }[a] ?? ''}${on == null ? '' : ` aria-pressed="${!!on}"`}>${l}</button>`;
   const html = visit ? `<div data-v="fold"><b>📍 ${esc(visit.name)}</b><small>Here ${span(Math.max(60, now() - visit.t))}${f && useText(f) ? ` · ${esc(useText(f))}` : ''}</small></div>`
-      + `<div class="acts">${visitSmall ? '' : b('fuel', gas ? '⛽ Logged ✓' : '⛽ Log fuel') + b('like', '👍', f?.like === 1) + b('avoid', '👎', f?.like === -1) + b('note', '✏️ Notes')}${S.nav || n ? b('go', n ? `Start day ${n.n}` : 'Leaving now') : b('close', 'Close')}</div>`
+      + `<div class="acts">${visitSmall ? '' : b('fuel', gas ? '⛽ Logged ✓' : '⛽ Log fuel') + b('like', '👍', f?.like === 1) + b('avoid', '👎', f?.like === -1) + b('note', '✏️')}${S.nav || n ? b('go', n ? `Start day ${n.n}` : 'Leaving now') : b('close', 'Close')}</div>`
     : almost ? `<div class="acts">${b('here', `📍 ${almost.name ? `I'm at ${esc(almost.name)}` : 'I\'m stopping here'}`)}</div>` : '';
   if (hereCard.was === html && (!html || old)) return; hereCard.was = html; if (!html) return old?.remove();
   const e = old ?? document.createElement('div'); e.className = 'tale visit'; e.setAttribute('role', 'region'); e.setAttribute('aria-label', 'This place'); e.innerHTML = html; if (!old) $('top').append(e);
