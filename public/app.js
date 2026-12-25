@@ -2059,11 +2059,11 @@ function ding(down = false) {
 }
 /** A dry, woody pluck, quiet: you're right on the limit. The pitch holds still, and the low end is trimmed so it doesn't boom in a car. */
 function twang(ctx = audio) {
-  if (ctx === audio) soundAt = now(); const t = ctx.currentTime + 0.02, warm = ctx.createBiquadFilter(), trim = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 1100; trim.type = 'highpass'; trim.frequency.value = 170; const level = ctx.createGain(); level.gain.value = 0.5; warm.connect(trim).connect(level).connect(ctx.destination);
-  [[165, 0.1, 0.3], [330, 0.085, 0.2], [497, 0.03, 0.11], [690, 0.015, 0.06]].forEach(([hz, vol, len]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = hz; o.connect(g).connect(warm); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0004, t + len); o.start(t); o.stop(t + len + 0.02); });
+  if (ctx === audio) soundAt = now(); const t = ctx.currentTime + 0.02, warm = ctx.createBiquadFilter(), trim = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 900; trim.type = 'highpass'; trim.frequency.value = 95; const level = ctx.createGain(); level.gain.value = 0.5; warm.connect(trim).connect(level).connect(ctx.destination);
+  [[135, 0.125, 0.48], [270, 0.085, 0.3], [407, 0.03, 0.16], [560, 0.014, 0.09]].forEach(([hz, vol, len]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = hz; o.connect(g).connect(warm); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0004, t + len); o.start(t); o.stop(t + len + 0.02); });
   // The thud of the thumb itself.
-  const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.03), ctx.sampleRate), x = b.getChannelData(0), n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); for (let k = 0; k < x.length; k++) x[k] = (Math.random() * 2 - 1) * (1 - k / x.length) ** 2;
-  n.buffer = b; f.type = 'bandpass'; f.frequency.value = 480; f.Q.value = 0.8; g.gain.value = 0.14; n.connect(f).connect(g).connect(trim); n.start(t);
+  const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.04), ctx.sampleRate), x = b.getChannelData(0), n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); for (let k = 0; k < x.length; k++) x[k] = (Math.random() * 2 - 1) * (1 - k / x.length) ** 2;
+  n.buffer = b; f.type = 'bandpass'; f.frequency.value = 360; f.Q.value = 0.8; g.gain.value = 0.14; n.connect(f).connect(g).connect(trim); n.start(t);
 }
 // Ground height comes from terrain tiles: steadier than phone GPS altitude, and it can load ahead.
 const ELEV_Z = 11, terrain = new Map();
