@@ -2059,7 +2059,7 @@ function ding(down = false) {
 }
 /** A dry, woody pluck, quiet: you're right on the limit. The pitch holds still, and the low end is trimmed so it doesn't boom in a car. */
 function twang(ctx = audio) {
-  if (ctx === audio) soundAt = now(); const t = ctx.currentTime + 0.02, warm = ctx.createBiquadFilter(), trim = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 1100; trim.type = 'highpass'; trim.frequency.value = 170; warm.connect(trim).connect(ctx.destination);
+  if (ctx === audio) soundAt = now(); const t = ctx.currentTime + 0.02, warm = ctx.createBiquadFilter(), trim = ctx.createBiquadFilter(); warm.type = 'lowpass'; warm.frequency.value = 1100; trim.type = 'highpass'; trim.frequency.value = 170; const level = ctx.createGain(); level.gain.value = 0.5; warm.connect(trim).connect(level).connect(ctx.destination);
   [[165, 0.1, 0.3], [330, 0.085, 0.2], [497, 0.03, 0.11], [690, 0.015, 0.06]].forEach(([hz, vol, len]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = hz; o.connect(g).connect(warm); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0004, t + len); o.start(t); o.stop(t + len + 0.02); });
   // The thud of the thumb itself.
   const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.03), ctx.sampleRate), x = b.getChannelData(0), n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); for (let k = 0; k < x.length; k++) x[k] = (Math.random() * 2 - 1) * (1 - k / x.length) ** 2;
