@@ -1330,12 +1330,12 @@ async function snap(f, kind, file) {
 /** Stopped for gas and nothing logged: note the stop, so its gallons and cost can be estimated. */
 function noteFill(at, sec) {
   if (qs.has('sim') || !S.fuel?.list.length || S.fuel.list.concat(fuelQ).some(e => now() - e.t < sec + 900)) return null;
-  const e = F.cleanFill({ ...newFill(), auto: true, t: now() - sec / 2, trip: S.fuel.trip, town: townAt(S.d) ?? '', name: truckNear(at)?.name ?? '', gps: { m: used.odoM, s: used.odoS } }); fuelQ.push(e); keepQ(); loadFuel(); return e.id;
+  const e = F.cleanFill({ ...newFill(), auto: true, t: now() - sec / 2, trip: S.fuel.trip, ...stationHere(at), gps: { m: used.odoM, s: used.odoS } }); fuelQ.push(e); keepQ(); loadFuel(); return e.id;
 }
 const dropFill = id => { fuelQ = fuelQ.filter(x => x.id !== id); keepQ(); return api('/api/fuel', { do: 'drop', id }, 15e3).then(j => { S.fuel = j; }).catch(() => {}); };
 async function saveFill(f) {
-  const fresh = !f.edit && (!f.t || now() - f.t < 1800), g = S.gps && now() - S.gps.t < 300 ? S.gps : null, stop = active().find(s => s.at && !s.done);
-  const e = F.cleanFill({ ...f, trip: f.trip ?? S.fuel?.trip ?? '', ...(fresh && { name: stop?.name ?? '', town: f.town || (stop?.town ?? (g && S.nav ? townAt(S.d) : '') ?? ''), gps: { m: used.odoM, s: used.odoS } }) });
+  const fresh = !f.edit && (!f.t || now() - f.t < 1800), g = S.gps && now() - S.gps.t < 300 ? S.gps : null, stop = active().find(s => s.at && !s.done), here = g && stationHere(g);
+  const e = F.cleanFill({ ...f, trip: f.trip ?? S.fuel?.trip ?? '', ...(fresh && { name: stop?.name ?? here?.name ?? '', town: f.town || (stop?.town ?? here?.town ?? ''), gps: { m: used.odoM, s: used.odoS } }) });
   if (!e) return notice('Add at least one number, or where it was.');
   // The app may already have noted this stop on its own.
   const noted = fresh && S.fuel?.list.find(x => x.auto && e.t - x.t < 5400 && x.gps && Math.abs(used.odoM - x.gps.m) < 3000); if (noted) { e.id = noted.id; e.gps = noted.gps; }
@@ -2318,7 +2318,13 @@ function speakWeather() {
   if (lead < 120 || lead > 1200 || (wetSaid !== null && Math.abs(wetSaid - togo) < 40 * MI) || (st && Math.abs(st.from.d - wet.from.d) < 12 * MI)) return;
   wetSaid = togo; say(`${wet.label} in ${Math.round(lead / 60)} minutes, near ${town(wet.from)}, for about ${Math.max(5, Math.round(wet.lengthM / MI / 5) * 5)} miles.`);
 }
-const truckNear = p => [...S.pois.filter(x => x.kind === 'truck'), ...S.trip.stops.filter(x => x.kind === 'gas' || x.kind === 'truck')].some(x => P.haversine([x.lon, x.lat], [p.lon, p.lat]) < 500);
+const pumps = () => [...S.trip.stops.filter(x => x.kind === 'gas' || x.kind === 'truck'), ...S.pois.filter(x => x.kind === 'truck'), ...places.filter(x => x.uses.includes('gas'))];
+const truckNear = p => pumps().some(x => P.haversine([x.lon, x.lat], [p.lon, p.lat]) < 500);
+/** The station you're at, with its town. The day may already be over, or the next one loaded. */
+function stationHere(p) {
+  const s = F.stationAt(p, pumps(), [S.trip.to, S.trip.from], P.haversine), r = route(), j = r && P.project(r, [p.lon, p.lat]);
+  return { name: s?.name ?? '', town: s?.town || (j && j.off < 3000 ? townAt(j.d) : '') };
+}
 /** You stood still somewhere and have moved on. Work out what that did for fuel and sleep, planned or not. */
 function stoodStill(at, sec) {
   if (sec >= 2.5 * 3600) used.sleep = 0;

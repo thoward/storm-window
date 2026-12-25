@@ -69,3 +69,12 @@ test('odometer: the seven-segment reader outranks plain text, which reads those 
   const l = [{ text: '225845', conf: 1, src: 'a0' }, { text: '225845', conf: 1, src: 'a1' }, { text: '548922', conf: 0.3, src: 'a2' }, { text: '226845', conf: 0.76, src: 'seg' }, { text: '2111', conf: 0.24, src: 'seg' }];
   assert.equal(parseOdo(l).odo, 226845); assert.deepEqual(parseOdo(l, 226843), { odo: 226845, sure: true }); assert.deepEqual(parseOdo(l.slice(0, 3), 226843), { odo: 226845, sure: false, mended: true }); assert.equal(parseOdo(l, 230000).odo, 226845);
 });
+
+import { stationAt } from '../lib/fuel.js';
+import { haversine } from '../lib/plan.js';
+test('the station: the closest pump, then the place the day ends, then nothing', () => {
+  const at = { lon: -119.79878, lat: 45.8251 }, end = { name: "Love's, Boardman", lon: -119.79874, lat: 45.82517 }, pump = { name: 'Pilot', town: 'Stanfield, OR', lon: -119.7985, lat: 45.8252 }, far = { name: 'Far', lon: -119.7, lat: 45.8 };
+  assert.deepEqual(stationAt(at, [far], [end, null], haversine), { name: "Love's", town: 'Boardman' });
+  assert.deepEqual(stationAt(at, [far, pump], [end], haversine), { name: 'Pilot', town: 'Stanfield, OR' });
+  assert.equal(stationAt(at, [far], [undefined, { name: 'Portland', lon: -122.67, lat: 45.52 }], haversine), null);
+});
