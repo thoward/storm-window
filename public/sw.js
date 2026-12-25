@@ -1,6 +1,6 @@
 // Opens the app from a complete copy on the phone, so a weak signal can't break it. A new version downloads
 // in the background, all files or none, and takes over on the next reload. `node tools/stamp.mjs` sets SHELL.
-const SHELL = 'shell-d45be91b8e';
+const SHELL = 'shell-5375a4c7ff';
 const FILES = ['/', '/app.js', '/style.css', '/camera.html', '/camera.js', '/borders.js', '/borders.json', '/lands.js', '/aloud.js', '/stories.js', '/fun.js', '/storytime.mp3', '/stories.json', '/picks.json', '/wildlife.js', '/rain.js', '/here.js', '/wildlife.json', '/lib/plan.js', '/lib/outlook.js', '/lib/fuel.js', '/lib/days.js', '/lib/places.js', '/vendor/maplibre-gl.mjs', '/vendor/maplibre-gl-worker.mjs', '/vendor/maplibre-gl.css', '/style/positron', '/style/dark', '/icon.svg'];
 // Nothing is saved until everything has arrived. A download that hangs is dropped, and the next check starts over.
 async function download() {

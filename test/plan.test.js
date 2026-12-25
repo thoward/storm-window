@@ -299,3 +299,7 @@ test('soft speed sounds: a twang on the limit, a falling note when you slip unde
   run(400, 410, 70, 70); assert.deepEqual(take(), ['match401']); run(410, 440, 55, 70, true); assert.deepEqual(take(), []); // coming up on an exit
   run(500, 540, 70, 70); take(); run(540, 600, 55, 30); run(600, 660, 20, 30); run(660, 700, 58, 70); assert.deepEqual(take(), []); // town, then the limit goes up
 });
+test('up an on-ramp: the tap waits for the merge directions to finish, but not for long', () => {
+  const go = quietAt => { const st = {}, hits = []; for (let t = 0; t < 60; t++) { const k = P.paceSound(st, { mph: Math.min(70, 30 + t * 4), limit: t < 5 ? null : 70, t, busy: t < quietAt }); if (k) hits.push(k + t); } return hits; };
+  assert.deepEqual(go(0), ['match11']); assert.deepEqual(go(16), ['match16']); assert.deepEqual(go(40), []);
+});
