@@ -2404,15 +2404,36 @@ function onFix(g) {
 }
 let lock = null;
 async function lockScreen() { try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
-function startNav() {
+function startNav(quietly = false) {
   if (!S.trip.kept && !qs.has('sim')) { S.trip.kept = true; keepRecent(); }
-  if (S.trip.day && !qs.has('sim')) api('/api/days', { do: 'left', id: S.trip.day }, 15e3).catch(() => {});
+  if (!quietly && S.trip.day && !qs.has('sim')) api('/api/days', { do: 'left', id: S.trip.day }, 15e3).catch(() => {});
   stayed(); S.nav = true; S.trip.nav = true; S.trip.departAt = null; S.view = 'drive'; if (S.range === Infinity) S.range = 12; S.tab = null; $('sheet').hidden = true; said.clear(); halt = null; paceAcc = { model: 0, real: 0 };
-  lockScreen(); saveTrip(); say('Starting.');
+  lockScreen(); saveTrip(); if (!quietly) say('Starting.');
   if (S.gps) { match(true); if (offCount) { onRoute = false; reroute(); } }
   compute(); refresh(true); camera();
 }
 function endNav() { S.nav = false; [...goodies.keys()].forEach(dropGoodie); if (S.trip) { S.trip.nav = false; S.trip.paused = null; } showMenu(false); S.view = 'overview'; S.d = 0; speeding.over = false; renderGauge(); lock?.release().catch(() => {}); saveTrip(); setScrub(null); compute(); camera(); }
+// ---- swapping in a new version without anyone noticing: what's been said and shown carries over ----
+const HEARD = { said, viewSaid, reportSaid, workSaid, wildSaid: wild.said, talesPassed: tales.passed }, HEARD_AT = { borderSaid, warned }, LISTS = { limitSaid, pictured };
+function packUp() {
+  const pick = (o, f) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)]));
+  sessionStorage.setItem('carry', JSON.stringify({ at: now(), nav: S.nav, view: S.view, range: S.range, gps: S.gps, wx: { wxAt: S.wxAt, alertsAt: S.alertsAt, alertsStale: S.alertsStale }, limits: { id: limits.id, spans: limits.spans, upto: limits.upto }, worksite, stormSaid, wetSaid, sightAt, last: tales.last, quiet: tales.quiet, heard: pick(HEARD, v => [...v]), heardAt: pick(HEARD_AT, v => [...v]), lists: LISTS }));
+}
+function unpack() {
+  let c = null; try { c = JSON.parse(sessionStorage.getItem('carry')); } catch {} sessionStorage.removeItem('carry'); return c && now() - c.at < 20 ? c : null;
+}
+function putBack(c) {
+  for (const [k, v] of Object.entries(HEARD)) c.heard[k]?.forEach(x => v.add(x)); for (const [k, v] of Object.entries(HEARD_AT)) c.heardAt[k]?.forEach(([a, b]) => v.set(a, b)); for (const [k, v] of Object.entries(LISTS)) v.push(...c.lists[k] ?? []);
+  ({ worksite, stormSaid, wetSaid, sightAt } = c); tales.last = c.last; tales.quiet = c.quiet; Object.assign(S, c.wx); if (c.limits?.id === route()?.id) Object.assign(limits, c.limits); if (c.range) S.range = c.range; if (c.nav) S.view = c.view;
+}
+/** Nothing to interrupt. While driving, only if this phone has shown it can speak after a reload without being touched. */
+let touchedAt = 0; addEventListener('pointerdown', () => { touchedAt = now(); }, true);
+function lull() {
+  if (reading || !hushed() || goodies.size || !$('notice').hidden || !$('sheet').hidden || !$('menu').hidden || S.scrub !== null || playing || dragging || touching || now() - touchedAt < 15 || S.fill || rerouting || editTimer) return false;
+  if (!S.nav) return true; const step = nextStep(); return localStorage.getItem('soundFree') === '1' && !!S.gps && now() - S.gps.t < 5 && onRoute && !(step && step.d - S.d < Math.max(S.gps.speed ?? 0, 8) * 60);
+}
+/** After the app reloads itself, before any touch: is sound allowed? The browser's own refresh button is stricter, so it doesn't count. */
+function testSound() { const t = touchedAt; unlockAudio(); setTimeout(() => { if (touchedAt === t && audio) localStorage.setItem('soundFree', audio.state === 'running' ? '1' : '0'); if (audio?.state !== 'running' && S.nav && S.set.voice) notice('Tap anywhere to turn the sound on.', 30); }, 1500); }
 $('bGo').onclick = () => S.editDay ? backToToday() : S.nav ? endNav() : startNav();
 
 let gpsProblem = '';
@@ -2456,23 +2477,29 @@ function watchGps() {
 window.app = { S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
 if (S.set.game === 2) { S.set.game = 1; S.set.fun = 0; saveSettings(); } // from when only the deer had a switch // handy in the console
 applyTheme(); render(); startGps();
-// New versions download in the background (sw.js). One that's finished takes over when the app is opened, or when you tap Reload.
+// New versions download in the background (sw.js). A finished one swaps itself in at a quiet moment, or when you tap Reload.
 async function watchVersion() {
-  const sw = navigator.serviceWorker; let going = false; sw.addEventListener('controllerchange', () => { if (going) { going = false; location.reload(); } });
-  const reg = await sw.register('/sw.js'), go = () => { going = true; const send = () => { if (going) { reg.waiting?.postMessage('go'); setTimeout(send, 1000); } }; send(); }; // asked while the old version is busy, Chrome forgets, so keep asking
-  let told = null; const tell = () => { const w = reg.waiting; if (!w || !sw.controller || told === w) return; if (!$('notice').hidden) return setTimeout(tell, 20e3); told = w; ask('A new version is ready.', [['Reload', go], ['Later', () => {}]], 60); };
-  const watch = w => w?.addEventListener('statechange', () => { if (w.state === 'installed') tell(); }); watch(reg.installing); reg.addEventListener('updatefound', () => watch(reg.installing));
+  const sw = navigator.serviceWorker; let going = false, changed = false, told = null, since = 0; const load = () => { going = false; packUp(); location.reload(); };
+  sw.addEventListener('controllerchange', () => { if (going) load(); else if (since) changed = true; });
+  const reg = await sw.register('/sw.js'), ready = () => changed || reg.waiting && sw.controller;
+  const go = () => { if (changed) return load(); going = true; const end = Date.now() + 5000, send = () => { if (!going) return; if (Date.now() > end) { going = false; return; } reg.waiting?.postMessage('go'); setTimeout(send, 1000); }; send(); }; // asked while the old version is busy, Chrome forgets, so keep asking for a bit
+  setInterval(() => {
+    if (!ready() || going) return; since ||= now(); if (lull()) return go();
+    if (now() - since > (localStorage.getItem('soundFree') === '1' ? 1200 : 20) && told !== (reg.waiting ?? true) && $('notice').hidden) { told = reg.waiting ?? true; ask('A new version is ready.', [['Reload', go], ['Later', () => {}]], 60); } // no quiet moment came
+  }, 3000);
   const check = () => reg.update().catch(() => {}); setInterval(check, 300e3); addEventListener('online', check);
-  if (reg.waiting && sw.controller) { told = reg.waiting; go(); setTimeout(() => { if (going) { going = false; told = null; tell(); } }, 5000); } // only in the first seconds, never in the middle of a drive
+  if (ready()) { since = now(); go(); }
 }
 if ('serviceWorker' in navigator && isSecureContext) watchVersion().catch(() => {});
-S.trip = await api('/api/trip', undefined, 8000).catch(() => store.get('trip')) ?? null;
+const carry = unpack(); if (carry) testSound();
+if (carry?.gps && !S.gps) { S.gps = carry.gps; S.gpsAt = performance.now(); }
+S.trip = (carry && await store.get('trip')) ?? await api('/api/trip', undefined, 8000).catch(() => store.get('trip')) ?? null;
 if (route()) {
   S.trip.stops.forEach((s, i) => { s.d ??= route().legEnds[i]; });
   if (!route().v) { const r = route(); r.cumT = r.cumT.map(t => t * 0.87); r.dur *= 0.87; r.v = 2; }
   const wx = await store.get('wx'); if (wx?.id === route().id) { S.samples = wx.samples; S.alerts = wx.alerts; }
   S.range = Infinity;
-  if (S.trip.nav && !qs.has('sim')) startNav(); else compute();
+  if (carry ? carry.nav : S.trip.nav && !qs.has('sim')) startNav(!!carry); else compute(); if (carry) { putBack(carry); compute(); }
   camera(true); refresh(); loadStops(); placeSights(); setTimeout(loadSights, 3000); loadWork(); loadReport();
 } else { S.trip = null; openTab('plan'); }
 if (now() - +localStorage.getItem('fuelBack') < 1800) { localStorage.removeItem('fuelBack'); S.fill = savedFill() ?? newFill(); openTab('fuel'); takeShots(); }

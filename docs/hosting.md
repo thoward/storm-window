@@ -169,7 +169,7 @@ Steps 1–4 are the useful minimum for choosing a mode per trip.
 
 ## Updating the app on a weak signal
 
-The phone opens the app from a complete saved copy. A new version downloads in the background, all files or none, then the app offers **Reload**. Until 2026-12-24 each file was fetched on every load with a 6 second limit, which could cut a file off partway or mix two versions, and the app then failed to open. After changing any file listed in `public/sw.js`, run `node tools/stamp.mjs`; a test fails if you forget.
+The phone opens the app from a complete saved copy. A new version downloads in the background, all files or none. Then the app swaps itself in at a quiet moment: nobody talking, no story on the road, nothing open or touched for 15 seconds, and no turn within a minute. What's already been said, the position, the forecast and the speed limits carry over (`packUp`, `putBack`). It is still a page reload underneath, about a tenth of a second of blank screen in a desktop test. While driving, it does this only on a phone that has shown sound still works after such a reload (`soundFree`). Otherwise it offers **Reload**. Workbox does the download part too, but also ends in a reload; carrying the drive over is the app's job either way. Until 2026-12-24 each file was fetched on every load with a 6 second limit, which could cut a file off partway or mix two versions, and the app then failed to open. After changing any file listed in `public/sw.js`, run `node tools/stamp.mjs`; a test fails if you forget.
 
 ## Later: talking with friends out loud
 
