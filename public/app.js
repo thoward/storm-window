@@ -22,7 +22,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 // ---- state ----
-const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, speaker: '', teller: '', rate: 1, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, fun: 1, stories: 0, autoplay: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
+const DEFAULTS = { v: 1, lead: 800, freeways: false, pace: 1, tank: 215, chime: 10, voice: true, speaker: '', teller: '', rate: 1, radar: true, theme: 'auto', sights: 5, detour: 20, visit: 60, cats: {}, readMsgs: 1, borders: 1, stampFun: 1, paceSounds: 1, fun: 1, stories: 0, autoplay: 1, limitCalls: 1, game: 1, whereAmI: 0, landMap: 0, goFrom: 4, goTo: 12 };
 const S = {
   trip: null, // {from, to, stops:[{name,lon,lat,sec,d,on,kind}], route, departAt, hold:{lon,lat,until}, nav}
   set: { ...DEFAULTS, ...JSON.parse(localStorage.getItem('settings') ?? '{}') },
@@ -1055,6 +1055,7 @@ const TABS = {
       <label class="f">“Where am I?” in the menu<select data-s="whereAmI">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.whereAmI ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Public land on the map<select data-s="landMap">${[[0, 'Off'], [1, 'On']].map(([v, l]) => `<option value="${v}" ${v === S.set.landMap ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Speeding chime<select data-s="chime">${[[0, 'Off'], [5, '5 mph over'], [10, '10 mph over'], [15, '15 mph over']].map(([v, l]) => `<option value="${v}" ${v === S.set.chime ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f">Soft speed sounds<select data-s="paceSounds">${[[1, 'On the limit, and when you slip under'], [0, 'Off']].map(([v, l]) => `<option value="${v}" ${v === +S.set.paceSounds ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div id="voices"></div>
       <label class="f">Talking speed<select data-s="rate">${[[0.85, 'Slower'], [1, 'Normal'], [1.15, 'A little faster'], [1.3, 'Faster']].map(([v, l]) => `<option value="${v}" ${v === +S.set.rate ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="f">Quiet lead-in for Bluetooth<select data-s="lead">${[[0, 'Off'], [500, '0.5 seconds'], [800, '0.8 seconds'], [1200, '1.2 seconds'], [1800, '1.8 seconds'], [2500, '2.5 seconds']].map(([v, l]) => `<option value="${v}" ${v === +S.set.lead ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
@@ -2020,7 +2021,7 @@ function setRoute(r, routed = []) {
 }
 
 // ---- speed, limit and temperature ----
-const limits = { id: null, spans: [], upto: 0, busy: false, retry: 0 }, speeding = {};
+const limits = { id: null, spans: [], upto: 0, busy: false, retry: 0 }, speeding = {}, pacing = {};
 const STRETCH = 60 * MI;
 /** Keep limits loaded for at least the next 25 miles, so they survive dead zones. */
 async function loadLimits() {
@@ -2044,16 +2045,24 @@ function unlockAudio() {
 // Browsers allow sound only after a touch, so any touch will do.
 addEventListener('pointerdown', unlockAudio);
 function chime() {
-  console.log('[chime]'); unlockAudio(); if (audio) soundLead(ding);
+  console.log('[chime]'); unlockAudio(); if (audio) soundLead(() => ding());
 }
-function ding() {
+/** Two notes: up for too fast, down and softer for slower than you were going. */
+function ding(down = false) {
   soundAt = now();
-  [[880, 0], [1174.7, 0.16]].forEach(([hz, at]) => {
+  (down ? [[1174.7, 0], [880, 0.16]] : [[880, 0], [1174.7, 0.16]]).forEach(([hz, at]) => {
     const t = audio.currentTime + at, o = audio.createOscillator(), g = audio.createGain();
     o.type = 'sine'; o.frequency.value = hz; o.connect(g).connect(audio.destination);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.35, t + 0.015); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(down ? 0.2 : 0.35, t + 0.015); g.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
     o.start(t); o.stop(t + 0.55);
   });
+}
+/** A bowstring let go, low and quiet: you're right on the limit. A burst of noise going round a short loop, losing its edge each time. */
+function twang(ctx = audio) {
+  if (ctx === audio) soundAt = now(); const sr = ctx.sampleRate, n = Math.round(sr / 147), b = ctx.createBuffer(1, Math.round(sr * 0.7), sr), x = b.getChannelData(0);
+  for (let i = 0; i < x.length; i++) x[i] = i < n ? Math.random() * 2 - 1 : 0.4965 * (x[i - n] + x[i - n + 1]);
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime + 0.02; s.buffer = b; s.playbackRate.setValueAtTime(1.22, t); s.playbackRate.exponentialRampToValueAtTime(1, t + 0.12);
+  f.type = 'lowpass'; f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.4); g.gain.setValueAtTime(0.13, t); g.gain.exponentialRampToValueAtTime(0.0005, t + 0.55); s.connect(f).connect(g).connect(ctx.destination); s.start(t); s.stop(t + 0.6);
 }
 // Ground height comes from terrain tiles: steadier than phone GPS altitude, and it can load ahead.
 const ELEV_Z = 11, terrain = new Map();
@@ -2492,6 +2501,7 @@ function onFix(g) {
     }
   } else if (g.speed > 4 && !active().some(s => s.at) && !(leaving && g.speed < 9 && P.haversine([leaving.lon, leaving.lat], [g.lon, g.lat]) < 300)) reroute(); // creeping around a parking lot isn't a new route
   if (P.speedAlert(speeding, { mph: g.speed == null ? null : g.speed * 2.23694, limit: limitHere(), t: g.t, margin: S.set.chime })) chime();
+  if (S.set.paceSounds) { const step = nextStep(), k = P.paceSound(pacing, { mph: g.speed == null ? null : g.speed * 2.23694, limit: limitHere(), t: g.t, busy: !!reading || !hushed() || !!step && step.d - S.d < g.speed * 40 }); if (k) { console.log('[pace]', k); unlockAudio(); if (audio) soundLead(k === 'slow' ? () => ding(true) : twang); } }
   loadLimits(); renderGauge(); renderBanner(); renderNear();
   if (S.scrub === null && S.view === 'overview' && now() - fitAt > 10) camera();
   if (now() - (onFix.last ?? 0) > 5) { onFix.last = now(); if (!dragging && !playing && S.scrub === null) compute(); speakWeather(); }
@@ -2569,7 +2579,7 @@ function watchGps() {
 }
 
 // ---- boot ----
-window.app = { knock, stopReading, S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
+window.app = { twang, limits, knock, stopReading, S, P, map, openStop, onFix, used, air, hoursAt, compute, picture, tellTale, say };
 if (S.set.game === 2) { S.set.game = 1; S.set.fun = 0; saveSettings(); } // from when only the deer had a switch // handy in the console
 applyTheme(); render(); startGps();
 // New versions download in the background (sw.js). A finished one swaps itself in at a quiet moment, or when you tap Reload.

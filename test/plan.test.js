@@ -290,3 +290,12 @@ test('hours are judged at arrival, counting the stops before', () => {
   assert.ok(seen.every(([mi, t]) => t >= 1000 + mi * 60 + 7200 - 1));
   got.forEach((x, i) => assert.equal(Math.round(x.at), 1000 + x.poi.id * 60 + 7200 + got.slice(0, i).reduce((s, y) => s + y.min * 60, 0)));
 });
+
+test('soft speed sounds: a twang on the limit, a falling note when you slip under it', () => {
+  const st = {}, hits = [], run = (from, to, mph, limit, busy) => { for (let t = from; t < to; t++) { const k = P.paceSound(st, { mph, limit, t, busy }); if (k) hits.push(k + t); } }, take = () => hits.splice(0);
+  run(0, 30, 45, 70); assert.deepEqual(take(), []); // still speeding up: not slow yet
+  run(30, 60, 70, 70); assert.deepEqual(take(), ['match31']); run(60, 90, 72, 70); run(90, 120, 70, 70); assert.deepEqual(take(), []); // hovering near it
+  run(120, 140, 58, 70); assert.deepEqual(take(), ['slow125']); run(140, 400, 58, 70); assert.deepEqual(take(), []); // once is enough
+  run(400, 410, 70, 70); assert.deepEqual(take(), ['match401']); run(410, 440, 55, 70, true); assert.deepEqual(take(), []); // coming up on an exit
+  run(500, 540, 70, 70); take(); run(540, 600, 55, 30); run(600, 660, 20, 30); run(660, 700, 58, 70); assert.deepEqual(take(), []); // town, then the limit goes up
+});
