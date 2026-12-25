@@ -255,3 +255,4 @@ body.idle #eta, body.idle #stripRow, body.idle #tabs [data-tab=ahead], body.idle
 .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: #e5484d; } .row .ic .dot { width: 20px; height: 20px; }
 .sky { display: flex; gap: 12px; align-items: center; } .sky > i { font-style: normal; font-size: 40px; line-height: 1; } .sky b { display: block; font-size: 20px; } #where .rec { color: var(--ink); margin-top: 4px; } #where .warn { color: var(--ink); font-weight: 650; margin-top: 4px; }
 .fin p input { width: 100%; text-align: center; }
+#menu .find { min-height: 54px; margin-bottom: 8px; background: var(--btn); font-size: 17px; }

@@ -709,7 +709,7 @@ let menuTimer;
 function showMenu(on) { $('menu').hidden = !on; $('bMenu').setAttribute('aria-expanded', on); clearTimeout(menuTimer); if (on) { if (S.tab) openTab(S.tab); renderMenu(); menuTimer = setTimeout(() => showMenu(false), 15e3); } }
 function renderMenu() {
   const ago = t => t ? (now() - t < 90 ? 'just now' : `${span(now() - t)} ago`) : 'not yet', b = (id, icon, label, on) => `<button type="button" data-m="${id}" ${on === undefined ? '' : `aria-pressed="${on}"`}><i>${icon}</i>${label}</button>`;
-  $('menu').innerHTML = (S.nav ? `<div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}${S.set.sights ? b('sights', '🔭', 'Sights') : ''}${b('spot', '⭐', 'Save spot')}</div>` : '')
+  $('menu').innerHTML = (S.nav ? `<button type="button" class="fresh find" data-m="find">🔎 Stop somewhere<u>Any place or address</u></button><div class="tiles">${b('gas', '⛽', 'Need gas')}${b('break', '☕', 'Need a break')}${b('food', '🍔', 'Need food')}${S.set.sights ? b('sights', '🔭', 'Sights') : ''}${b('spot', '⭐', 'Save spot')}</div>` : '')
     + `<div class="tiles mid">${S.nav ? b('pause', S.trip.paused ? '▶' : '⏸', S.trip.paused ? 'Resume' : 'Pause') : ''}${b('radar', '📡', 'Radar', S.set.radar)}${b('voice', S.set.voice ? '🔊' : '🔇', 'Voice', S.set.voice)}${S.nav ? '' : b('days', '📅', 'Days')}${S.nav ? '' : b('spot', '⭐', 'Save spot')}${b('fuel', '⛽', 'Fuel')}${b('share', '💬', unread() ? `Friends (${unread()})` : 'Friends')}</div>`
     + (S.nav ? `<div class="tiles small">${b('ahead', '', 'Ahead')}${b('stops', '', 'Stops')}${b('days', '', 'Days')}${b('routes', '', 'Routes')}${b('settings', '', 'Setup')}${b('end', '', 'End')}</div>` : '')
     + (S.rec ? `<button type="button" class="fresh" data-m="record"><i class="dot"></i> Recording<u>Finish or throw away</u></button>` : '')
@@ -722,7 +722,7 @@ function renderMenu() {
     if (m === 'voice') { S.set.voice = !S.set.voice; if (!S.set.voice) hush(); saveSettings(); return showMenu(true); }
     showMenu(false);
     if (m === 'spot') return saveSpot();
-    if (m === 'sights') { S.kind = 'sight'; S.more = 8; openTab('stops'); $('sheetBody').querySelector('[data-kind=sight]')?.closest('.chips').previousElementSibling.scrollIntoView(); } else if (m === 'pause') pause(!S.trip.paused); else if (m === 'end') endNav(); else if (TITLES[m]) openTab(m); else quick(m);
+    if (m === 'sights') { S.kind = 'sight'; S.more = 8; openTab('stops'); $('sheetBody').querySelector('[data-kind=sight]')?.closest('.chips').previousElementSibling.scrollIntoView(); } else if (m === 'pause') pause(!S.trip.paused); else if (m === 'end') endNav(); else if (m === 'find') { S.find = null; openTab('find'); } else if (TITLES[m]) openTab(m); else quick(m);
   });
 }
 $('bMenu').onclick = () => showMenu($('menu').hidden);
@@ -758,7 +758,7 @@ function putAway() {
   const b = document.createElement('button'), driven = S.days?.days.some(d => d.state === 'done' || d.start && d.start < now() - 60 && d.state === 'now' && S.trip?.kept); b.className = 'wide'; b.textContent = 'Put this trip away';
   b.onclick = () => { if (b.dataset.sure) { b.disabled = true; return fileTrip(); } b.dataset.sure = 1; b.textContent = driven ? 'Move it to Past trips?' : 'Clear it? The route stays under Saved trips, Recent.'; }; return b;
 }
-const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', passport: 'Passport', stories: 'Stories', fuel: 'Fuel log', days: 'Days', home: 'New trip', past: 'Past trips', record: 'Recording' };
+const TITLES = { plan: 'Plan a trip', ahead: 'What you\'ll drive into', stops: 'Stops along the way', depart: 'When to leave', routes: 'Compare routes', settings: 'Setup', quick: 'Add a stop', about: 'About the data', share: 'Friends', saved: 'Saved trips', whereami: 'Where am I?', passport: 'Passport', stories: 'Stories', fuel: 'Fuel log', days: 'Days', home: 'New trip', find: 'Stop somewhere', past: 'Past trips', record: 'Recording' };
 function openTab(t) { if (S.tab !== t) { showMenu(false); S.shareView = 'chat'; } S.open = null; S.tab = S.tab === t ? null : t; $('sheet').hidden = !S.tab; if (S.tab) { document.activeElement?.blur(); renderTab(); $('sheet').scrollTop = 0; } renderButtons(); }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openTab(route() || ['settings', 'past'].includes(b.dataset.tab) ? b.dataset.tab : 'home'));
 $('sheetClose').onclick = () => openTab(S.tab);
@@ -823,7 +823,7 @@ const TABS = {
     box.innerHTML = (al ? `<p><b>${esc(al.name)}</b> near ${esc(storm.worst.town ?? '')} until ${clock(al.ends, storm.worst.d)}.</p>` : '')
       + (a?.storm ? `<p><b>${esc(a.storm.worst.w?.label ?? 'Severe weather')}</b> near ${esc(a.storm.from.town ?? '')} at ${clock(a.storm.from.t, a.storm.from.d)}. ${a.best ? `Stopping about ${span(a.best.min * 60)} before it avoids the worst.` : a.worsens ? 'Waiting makes it worse.' : 'A wait of up to 5 hours doesn\'t clear it; try a longer stop below.'}</p>` : '')
       + (S.trip.hold && S.plan.o.holds ? '<button class="wide" id="unhold">Cancel the planned wait</button>' : '')
-      + '<h3>In your trip</h3>' + (mine.length ? mine.map((s, i) => `<div class="row"><input type="checkbox" data-on="${i}" ${s.on === false ? '' : 'checked'} aria-label="Include ${esc(s.name)}"><button class="bare grow" data-mine="${i}"><b>${esc(s.name)}</b><small>${esc(s.town ?? '')}${s.town ? ' · ' : ''}${s.on === false ? `Skipped · ${span(s.sec)} if included` : `${clock(sched.eta(s.d), s.d)}, ${s.wake != null ? `sleep, leave ${clock(sched.rests.find(x => x.ref === s)?.to ?? 0, s.d)}` : `stay ${span(s.sec)}`}${s.kind && hoursAt(s, sched.eta(s.d)).open === false ? ` · ⚠️ ${hrs(s)}` : ''}`}</small></button><span class="t">${s.on === false ? '' : wx(s, sched.eta(s.d))}</span></div>`).join('') : '<p class="dim">No stops. Your arrival time is driving time only.</p>')
+      + '<button class="wide" id="sFind">🔎 Search for a place to stop</button><h3>In your trip</h3>' + (mine.length ? mine.map((s, i) => `<div class="row"><input type="checkbox" data-on="${i}" ${s.on === false ? '' : 'checked'} aria-label="Include ${esc(s.name)}"><button class="bare grow" data-mine="${i}"><b>${esc(s.name)}</b><small>${esc(s.town ?? '')}${s.town ? ' · ' : ''}${s.on === false ? `Skipped · ${span(s.sec)} if included` : `${clock(sched.eta(s.d), s.d)}, ${s.wake != null ? `sleep, leave ${clock(sched.rests.find(x => x.ref === s)?.to ?? 0, s.d)}` : `stay ${span(s.sec)}`}${s.kind && hoursAt(s, sched.eta(s.d)).open === false ? ` · ⚠️ ${hrs(s)}` : ''}`}</small></button><span class="t">${s.on === false ? '' : wx(s, sched.eta(s.d))}</span></div>`).join('') : '<p class="dim">No stops. Your arrival time is driving time only.</p>')
       + `<h3>Suggested</h3><div class="pair" ${S.editDay ? 'hidden' : ''}><label>Since fill-up<select id="uf">${[...new Set([0, 20, 40, 60, 80, 100, 120, 140, 160, 180, 200, fm])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} mi` : 'Just filled', fm)).join('')}</select></label><label>Driving since sleep<select id="us">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, sh])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just slept', sh)).join('')}</select></label><label>Driving since a meal<select id="um">${[...new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, em])].sort((x, y) => x - y).map(v => opt(v, v ? `${v} h` : 'Just ate', em)).join('')}</select></label></div>`
       + (S.poisFor === route().id ? S.plan.gaps : []).map(g => `<p class="warn">⛽ ${gapText(g, sched.d0)}</p>`).join('')
       + (suggested.length ? suggested.map((x, i) => row(x.why === 'meal' ? { kind: 'food', name: `Meal in ${x.poi.town || townAt(x.poi.d)}` } : x.poi, i, 'data-sug', `${span(x.min * 60)}<small>${clock(x.at, x.poi.d)}</small>`, (x.why === 'meal' ? [miles(x.poi.d - sched.d0), `${eats(spotOf(x.poi)).length} places likely open`, mealBy(x.poi), `top pick: ${esc(x.poi.name)}`] : [WHY[x.why], esc(x.poi.town ?? ''), miles(x.poi.d - sched.d0), hoursAt(x.poi, x.at).text]).filter(Boolean).join(' · '))).join('') + `<button class="primary" id="addAll">Add all ${suggested.length}</button><p class="dim"><small>You can change or skip each one afterwards.</small></p>` : '<p class="dim">Nothing more needed for fuel or sleep.</p>')
@@ -837,6 +837,7 @@ const TABS = {
       + (list.length > good ? `<h3>If you need one: places you don't like</h3>${list.slice(good, good + 15).map((p, k) => poiRow(p, good + k)).join('')}` : '')
       + `<p class="dim"><small>Places that will be closed when you arrive are left out${holidayAt(now()) ? ', but holiday hours can differ, so call ahead' : ''}. Rest areas on the other side of the highway are left out. Closures and time limits for overnight parking aren't shown, so check the signs.</small></p>`;
     box.querySelectorAll('[data-on]').forEach(c => c.onchange = () => { mine[+c.dataset.on].on = c.checked; c.blur(); applyStops(); });
+    box.querySelector('#sFind').onclick = () => { S.find = null; openTab('find'); };
     box.querySelectorAll('[data-mine]').forEach(b => b.onclick = () => openStop(mine[+b.dataset.mine]));
     box.querySelectorAll('[data-sug]').forEach(b => b.onclick = () => { const x = suggested[+b.dataset.sug]; if (x.why === 'meal') openFood(spotOf(x.poi)); else openStop(x.poi, x.min); });
     box.querySelectorAll('[data-spot]').forEach(b => b.onclick = () => openFood(spots[+b.dataset.spot]));
@@ -896,6 +897,18 @@ const TABS = {
     box.innerHTML = S.routes.list.map((x, i) => `<button class="row s${x.risk?.peak ?? 0}" data-i="${i}"><span class="bar"></span><span class="grow"><b>${esc(x.route.label)}</b><small>${[x.route.dur === fast && 'Fastest', x === safe && S.routes.list.length > 1 && 'Best weather', !x.risk ? 'Weather unavailable' : x.risk.peak < 2 ? 'Nothing hazardous' : `${esc(x.worst)}, about ${span(x.risk.bad * 3600)} slow or hazardous`].filter(Boolean).join(' · ')}</small></span><span class="t">${clock(x.sched.arrive, x.route.dist)}<small>${miles(x.route.dist)}</small><small>${x.route.dur - fast < 60 ? span(x.route.dur * S.set.pace) : `+${span((x.route.dur - fast) * S.set.pace)}`}</small></span></button>`).join('') + '<button class="wide" id="again">Check again</button>';
     box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => choose(S.routes.list[+b.dataset.i].route));
     box.querySelector('#again').onclick = () => compare(hereOr(S.trip?.from ?? S.routes.from), S.routes.to, S.routes.stops);
+  },
+  find(box) {
+    const x = S.find ??= { q: '', hits: null }, p = x.pick, from = S.gps ?? S.trip.from, away = q => P.haversine([from.lon, from.lat], [q.lon, q.lat]), T = (t, d) => clock(t, d);
+    if (p) {
+      box.innerHTML = `<p><b>${esc(p.name)}</b>${p.detail ? `<br>${esc(p.detail)}` : ''}</p>${x.error ? `<p class="warn">${esc(x.error)}</p>` : x.got ? `<p><b>Adds ${x.extra < 90 ? 'almost no time' : `about ${span(x.extra)}`} of driving.</b><br>${span(x.there)} away, there about ${T(now() + x.there, p.d)}. On to ${esc(S.trip.to.name)} about ${T(now() + x.total + 1200, route().dist)}, with 20 minutes there.</p>` : '<p>Checking the way…</p>'}<button class="primary" id="fdGo" ${x.got ? '' : 'disabled'}>Stop here, then on to ${esc(S.trip.to.name)}</button><button class="wide" id="fdBack">Pick another place</button>`;
+      box.querySelector('#fdGo').onclick = () => takeFound(x); box.querySelector('#fdBack').onclick = () => { S.find = { q: x.q, hits: x.hits }; renderTab(); }; return;
+    }
+    const mine = places.filter(f => f.like > 0 && away(f) > 400).sort((a, b) => away(a) - away(b)).slice(0, 5);
+    box.innerHTML = '<input type="search" id="fdQ" placeholder="Place, business or address" autocomplete="off" enterkeyhint="search" aria-label="Search for a place to stop"><div id="fdHits"></div>'; const q = box.querySelector('#fdQ'), out = box.querySelector('#fdHits'); q.value = x.q; let timer, seq = 0;
+    const list = (l, head) => { out.innerHTML = l.length ? (head ? `<h3>${head}</h3>` : '') + l.map((h, i) => `<button class="big" data-hit="${i}"><span><b>${esc(h.name)}</b><small>${esc(h.detail ?? h.town ?? '')}</small></span><em>${miles(away(h))}</em></button>`).join('') : head ? '' : '<p>No matches. Try adding the town.</p>'; out.querySelectorAll('[data-hit]').forEach(b => b.onclick = () => { q.blur(); tryPlace(l[+b.dataset.hit]); }); };
+    const look = async () => { if (q.value.trim().length < 3) return; const n = ++seq; try { const j = await api(`/api/search?q=${encodeURIComponent(q.value)}&lat=${from.lat.toFixed(1)}&lon=${from.lon.toFixed(1)}`, undefined, 15e3); if (n !== seq || S.tab !== 'find') return; x.hits = j.results; list(j.results); } catch (e) { if (n === seq) out.textContent = `Can't search right now: ${e.message}`; } };
+    if (x.hits) list(x.hits); else list(mine, 'Places you like'); q.oninput = () => { x.q = q.value; clearTimeout(timer); timer = setTimeout(look, 350); }; q.onkeydown = e => { if (e.key === 'Enter') { clearTimeout(timer); look(); q.blur(); } }; if (!x.hits) q.focus();
   },
   quick(box) {
     const q = S.quick; if (!q) return;
@@ -1966,9 +1979,9 @@ function addStop(p, min, why) {
   S.trip.stops.sort((a, b) => a.d - b.d);
 }
 /** Route from where you are (or the start) through the stops that are switched on. */
-async function fetchRoute() {
+async function fetchRoute(also = null) {
   const r = route(), g = S.nav ? S.gps : null, d0 = S.nav ? S.d : 0;
-  const routed = active().filter(s => !s.at && !s.noRoute && s.d > d0);
+  const routed = [...active().filter(s => !s.at && !s.noRoute && s.d > d0), ...(also ? [also] : [])];
   const mid = [...routed, ...(r.vias ?? []).filter(v => v.d > d0 + 3000)].sort((a, b) => a.d - b.d).map(({ lon, lat, name, via, bearing, range }) => ({ lon, lat, name, via, bearing, range }));
   const from = g ?? S.trip.from;
   const j = await api('/api/route', { from: { lon: from.lon, lat: from.lat }, to: S.trip.to, mid, freeways: !!S.set.freeways, avoid: S.trip.avoid, heading: g?.speed > 4 ? g.heading ?? undefined : undefined });
@@ -1996,6 +2009,20 @@ async function applyStops() {
 }
 
 // ---- need something now ----
+/** What a stop at this place would do to the drive, before saying yes to it. */
+async function tryPlace(h) {
+  const old = route(), d0 = S.nav ? S.d : 0, s = { id: h.id ?? `find-${Math.random().toString(36).slice(2, 9)}`, osms: h.osms ?? (h.osm ? [h.osm] : []), kind: 'place', name: h.name, town: h.town ?? townNear(h) ?? '', detail: h.detail ?? h.town ?? '', lon: h.lon, lat: h.lat, sec: 1200, on: true, checked: true, d: Math.max(P.project(old, [h.lon, h.lat]).d, d0 + 200) };
+  const x = S.find = { ...S.find, pick: s, got: null, error: '' }; renderTab();
+  try { const got = await fetchRoute(s), i = got.routed.indexOf(s), end = got.r.legEnds[i], time = (r, a, b) => (P.modelTime(r, b) - P.modelTime(r, a)) * S.set.pace; if (S.find !== x) return; Object.assign(x, { got, at: now(), old, there: time(got.r, 0, end), total: time(got.r, 0, got.r.dist), extra: Math.max(0, time(got.r, 0, got.r.dist) - time(old, d0, old.dist)) }); }
+  catch (e) { x.error = `Can't find a way there: ${e.message}`; } if (S.find === x && S.tab === 'find') renderTab();
+}
+const townNear = h => h.detail?.split(', ').slice(-3, -1)[0] ?? null;
+function takeFound(x) {
+  const { detail, ...s } = x.pick, far = x.there; S.trip.stops.push(s); S.trip.stops.sort((a, b) => a.d - b.d); S.find = null; if (S.tab) openTab(S.tab);
+  // The route shown is still good if it's fresh; otherwise work it out again from here.
+  if (x.old === route() && now() - x.at < 25) setRoute(x.got.r, x.got.routed.map(p => p === x.pick ? s : p)); else applyStops();
+  if (S.nav) say(`Heading to ${s.name}, about ${spokenSpan(far)} away.`); else notice(`Added ${s.name}.`);
+}
 async function quick(kind) {
   const r = route(), q = S.quick = { kind, list: [], busy: kind !== 'break' }, from = S.d + Math.max(600, (S.gps?.speed ?? 0) * 40); // enough room to take the exit
   const eta = p => S.plan.sched.eta(p.d), rank = p => hoursAt(p, eta(p)).open === null && atNight(eta(p), p.d) ? 1 : 0; // unlisted hours go last at night
