@@ -31,3 +31,6 @@ Data: OSRM (routes), Valhalla (speed limits), Open-Meteo (forecast), NOAA/NWS (a
 - **Rehearse:** open `/?sim=70&at=240` (mph, starting mile).
 - **Wind:** measured at the nearest airport or roadside station (within 30 mi, under 80 min old, via aviationweather.gov), otherwise the forecast. If the forecast is worse, that shows instead. Yellow from 25 mph of sideways gust, red from 40.
 - **Opening hours** come from OpenStreetMap (via Nominatim, cached 14 days) and are judged at arrival, in local time, counting earlier stops. Known-closed places are never suggested. Big truck stop chains are assumed open 24 hours; other places without hours aren't suggested between 9 PM and 6 AM. Holiday hours aren't known.
+
+## License
+All rights reserved. The code is here to read; see [LICENSE](LICENSE). Third-party data and libraries keep their own terms.

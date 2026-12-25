@@ -12,5 +12,6 @@
     "@mapbox/vector-tile": "^3.0.0",
     "maplibre-gl": "^6.23.1",
     "pbf": "^5.2.1"
-  }
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }
