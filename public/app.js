@@ -2562,10 +2562,12 @@ applyTheme(); render(); startGps();
 async function watchVersion() {
   const sw = navigator.serviceWorker; let going = false, changed = false, told = null, since = 0; const load = () => { going = false; packUp(); location.reload(); };
   sw.addEventListener('controllerchange', () => { if (going) load(); else if (since) changed = true; });
+  // Refreshing by hand asks for the newest version, so don't make anyone do it twice.
+  const opened = now(), asked = () => !carry && performance.getEntriesByType('navigation')[0]?.type === 'reload' && now() - opened < 100 && !((S.gps?.speed ?? 0) > 3) && !S.fill && $('sheet').hidden;
   const reg = await sw.register('/sw.js'), ready = () => changed || reg.waiting && sw.controller;
   const go = () => { if (changed) return load(); going = true; const end = Date.now() + 5000, send = () => { if (!going) return; if (Date.now() > end) { going = false; return; } reg.waiting?.postMessage('go'); setTimeout(send, 1000); }; send(); }; // asked while the old version is busy, Chrome forgets, so keep asking for a bit
   setInterval(() => {
-    if (!ready() || going) return; since ||= now(); if (lull()) return go();
+    if (!ready() || going) return; since ||= now(); if (lull() || asked()) return go();
     if (now() - since > (localStorage.getItem('soundFree') === '1' ? 1200 : 20) && told !== (reg.waiting ?? true) && $('notice').hidden) { told = reg.waiting ?? true; ask('A new version is ready.', [['Reload', go], ['Later', () => {}]], 60); } // no quiet moment came
   }, 3000);
   const check = () => reg.update().catch(() => {}); setInterval(check, 300e3); addEventListener('online', check);
