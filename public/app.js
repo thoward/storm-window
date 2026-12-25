@@ -347,6 +347,10 @@ function placePins() {
     markers.push(new maplibregl.Marker({ element: e, anchor: 'bottom', offset: [dx, -8] }).setLngLat(at).addTo(map));
   }
 }
+/** How far to nudge a label off the road, toward its side. Only things you drive over belong on the road itself. */
+function besideRoad(r, p) {
+  const d = p.d; return P.haversine(P.pointAt(r, d), [p.lon, p.lat]) > 400 ? 0 : 36 * (p.kind === 'rest' ? 1 : sideOf(P.pointAt(r, Math.max(0, d - 150)), P.pointAt(r, Math.min(r.dist, d + 150)), [p.lon, p.lat])); // rest areas are often one point for both directions, and yours is on the right
+}
 let pinAt = 0;
 map.on('moveend', () => { if (Date.now() - pinAt > 1500 || !S.nav) { pinAt = Date.now(); placePins(); } });
 function drawRoute() {
@@ -364,7 +368,7 @@ function drawRoute() {
       line(a, b, COLORS[pts[i].sev]); a = b;
     }
     if (!pts.length) line(d0, r.dist, COLORS[0]);
-    const pin = (html, cls, at, tap, minZoom = 0) => pins.push({ html, cls, at, tap, minZoom });
+    const pin = (html, cls, at, tap, minZoom = 0, dx = 0) => pins.push({ html, cls, at, tap, minZoom, dx });
     pin('🏁', 'wxm', r.coords.at(-1));
     zones.filter(z => z.sev >= 1).sort((x, y) => y.sev - x.sev || x.from.d - y.from.d).slice(0, 12)
       .forEach(z => pin(`${z.icon} ${esc(clock(z.from.t, z.from.d))}`, `wxm s${z.sev}`, [z.from.lon, z.from.lat]));
@@ -373,8 +377,8 @@ function drawRoute() {
     active().forEach(s => pin(`${stopIcon(s)} ${esc(s.name)}, ${span(s.sec)}`, 'wxm', [s.lon, s.lat], () => openStop(s)));
     S.plan.suggested.forEach(x => pin(`${stopIcon(x.poi)} ${esc(x.poi.name)}?`, 'wxm maybe', [x.poi.lon, x.poi.lat], () => openStop(x.poi, x.min)));
     S.favs.filter(p => p.d > d0 && p.like >= 0 && !favInTrip(p)).forEach(p => pin(`★ ${stopIcon(p)}`, 'wxm', [p.lon, p.lat], () => openStop(p), 6));
-    if (S.set.sights && catOf('viewpoint')) S.sights.filter(p => p.type === 'viewpoint' && p.d > d0 && !S.trip.stops.some(s => s.id === p.id)).forEach(p => pins.push({ html: VIEW_SIGN, cls: 'vp', at: [p.lon, p.lat], tap: () => openStop(p, p.min), minZoom: 9, dx: p.off < 400 ? p.side * 30 : 0 }));
-    S.pois.filter(p => p.d > d0).forEach(p => pin(p.kind === 'rest' ? '🅿️' : '⛽', 'wxm maybe', [p.lon, p.lat], () => openStop(p), 7));
+    if (S.set.sights && catOf('viewpoint')) S.sights.filter(p => p.type === 'viewpoint' && p.d > d0 && !S.trip.stops.some(s => s.id === p.id)).forEach(p => pins.push({ html: VIEW_SIGN, cls: 'vp', at: [p.lon, p.lat], tap: () => openStop(p, p.min), minZoom: 9, dx: besideRoad(r, p) }));
+    S.pois.filter(p => p.d > d0).forEach(p => pin(p.kind === 'rest' ? '🅿️' : '⛽', 'wxm maybe', [p.lon, p.lat], () => openStop(p), 7, besideRoad(r, p)));
   }
   placePins();
   map.getSource('route').setData({ type: 'FeatureCollection', features: f });
