@@ -257,3 +257,4 @@ body.idle #eta, body.idle #stripRow, body.idle #tabs [data-tab=ahead], body.idle
 .fin p input { width: 100%; text-align: center; }
 #menu .find { min-height: 54px; margin-bottom: 8px; background: var(--btn); font-size: 17px; }
 .edit { padding: 8px 0 12px; border-bottom: 1px solid var(--line); } .edit input { width: 100%; } .fin .acts .wide { flex-basis: 100%; margin: 0; }
+.star { flex: none; min-width: 48px; background: none; font-size: 26px; padding: 4px; } .star[aria-pressed=true] { color: #e0a400; }
